@@ -14,10 +14,11 @@ Load this skill when the person wants a Gaussian input created or a Gaussian job
 
 ## Steps
 
-1. Call gaussian_job. It writes experiments/<name>.gjf and always writes logs/<name>.log.
-2. Report those two paths. If Gaussian is not installed, say so. The log already records that.
-3. Do not tell the person to paste the input, save it, or run it themselves.
-4. For an existing gjf, pass its path. Do not rewrite a file they already have.
+1. Call gaussian_job. It writes experiments/<name>.gjf with %chk=experiments/<name>.chk and FormCheck, and always writes logs/<name>.log.
+2. Report the gjf, the log, the .chk path, and the .fchk path. The formatted checkpoint is experiments/<name>.fchk.
+3. Report the dump command exactly: rwfdump experiments/<name>.chk logs/<name>_633.txt 633R. Also report the formchk command that writes the fchk.
+4. If Gaussian is not installed, say so. The log already records that and the two commands. Do not tell the person to paste the input or run it themselves.
+5. For an existing gjf, pass its path. Do not rewrite a file they already have. Keep whatever %chk line it already has.
 
 ## Pitfalls
 

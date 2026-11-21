@@ -145,7 +145,7 @@ def system_prompt() -> str:
         "When someone asks to see example molecules and does not give a file, call show_examples and return the links it reports. Each link opens a page with 2D and 3D. A request for an example input, route, or calculation is text, not show_examples.",
         "Use the file paths the person gives you. When they name an output file, pass it to the tool.",
         "When the person asks you to create, save, or write a file, create it in experiments/ or logs/. Do not print the text and tell them to paste or save it.",
-        "When the person asks for a Gaussian job, call gaussian_job. It writes experiments/<name>.gjf and logs/<name>.log. If Gaussian is not installed, the log records that. Do not tell the person to save or run the file.",
+        "When the person asks for a Gaussian job, call gaussian_job. It writes experiments/<name>.gjf with %chk=experiments/<name>.chk and FormCheck, so the .chk and experiments/<name>.fchk are kept. The log is logs/<name>.log. Record 633 is rwfdump experiments/<name>.chk logs/<name>_633.txt 633R. If Gaussian is not installed, the log records that and those commands. Do not tell the person to save or run the file.",
         "Restricted open-shell wavefunctions are unsupported.",
         "NAMD and NA-ESMD are not part of GPView. Do not run them, write them, or approximate them.",
         "After the tools return, write a short plain-text answer. Name each path or link once. Do not repeat the tool listing, do not print every coordinate unless asked, and do not describe a desktop viewer. Do not use markdown.",

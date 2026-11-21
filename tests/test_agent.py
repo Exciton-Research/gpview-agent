@@ -876,9 +876,9 @@ class AgentTests(unittest.TestCase):
         self.assertIsNone(job_arguments("create a waterfall gaussian"))
         spec = job_arguments(phrase)
         self.assertEqual(spec["name"], "h2o_opt")
-        self.assertEqual(spec["route"], "#p B3LYP/6-31G(d) Opt")
+        self.assertEqual(spec["route"], "#p B3LYP/6-31G(d) Opt FormCheck")
         hf = job_arguments("create a hf sto-3g water")
-        self.assertEqual(hf["route"], "#p HF/STO-3G Opt")
+        self.assertEqual(hf["route"], "#p HF/STO-3G Opt FormCheck")
         self.assertEqual(plan(phrase, [], {}), [("gaussian_job", spec)])
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp)
@@ -890,11 +890,18 @@ class AgentTests(unittest.TestCase):
             self.assertTrue(result["ok"])
             gjf = folder / "experiments" / "h2o_opt.gjf"
             log = folder / "logs" / "h2o_opt.log"
-            self.assertIn("#p B3LYP/6-31G(d) Opt", gjf.read_text())
-            self.assertIn("O ", gjf.read_text())
+            written = gjf.read_text()
+            self.assertIn("#p B3LYP/6-31G(d) Opt FormCheck", written)
+            self.assertIn("%chk=experiments/h2o_opt.chk", written)
+            self.assertIn("O ", written)
             self.assertGreater(log.stat().st_size, 0)
+            self.assertEqual(result["chk"], str(folder / "experiments" / "h2o_opt.chk"))
+            self.assertEqual(result["fchk"], str(folder / "experiments" / "h2o_opt.fchk"))
+            self.assertEqual(result["formchk"], "formchk experiments/h2o_opt.chk experiments/h2o_opt.fchk")
+            self.assertEqual(result["rwfdump"], "rwfdump experiments/h2o_opt.chk logs/h2o_opt_633.txt 633R")
+            self.assertIn(result["rwfdump"], log.read_text())
             if not (shutil.which("g16") or shutil.which("g09")):
-                self.assertEqual(log.read_text(), "g16: command not found\n")
+                self.assertIn("g16: command not found\n", log.read_text())
             self.assertEqual(result["input"], str(gjf))
             self.assertEqual(result["log"], str(log))
             self.assertNotIn("error", result)
