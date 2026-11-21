@@ -301,9 +301,9 @@ class AgentTests(unittest.TestCase):
         self.assertEqual(setup_hint(settings), "gpt  other-model  ready")
         from gpview_agent.__main__ import resolve_model_choice
 
-        self.assertEqual(resolve_model_choice(""), ("gpt", None))
-        self.assertEqual(resolve_model_choice("2"), ("claude", None))
-        self.assertEqual(resolve_model_choice("gpt-6.2-astra"), ("gpt", "gpt-6.2-astra"))
+        self.assertEqual(resolve_model_choice("1"), ("gpt", "gpt-6.2-sol"))
+        self.assertEqual(resolve_model_choice("2"), ("gpt", "gpt-6.2-astra"))
+        self.assertEqual(resolve_model_choice("3"), ("claude", "claude-sonnet-5-5"))
         self.assertEqual(resolve_model_choice("claude-opus-5-5"), ("claude", "claude-opus-5-5"))
 
     def test_bash_keeps_the_working_directory(self):

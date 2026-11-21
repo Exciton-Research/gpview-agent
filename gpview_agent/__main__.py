@@ -9,7 +9,6 @@ import sys
 from pathlib import Path
 
 from gpview_agent.chat import (
-    PROVIDERS,
     ModelError,
     converse,
     load_settings,
@@ -69,8 +68,8 @@ options:
   -h, --help
 
 session commands:
-  Choose the model first. The chat asks for that key afterward.
-  /key  /provider gpt|claude  /model NAME
+  /model              list models; the key is requested after you choose one
+  /key  /provider gpt|claude
   /skills  /agents  /clear  /help  /quit
 """
 
@@ -228,19 +227,42 @@ def execute(parsed: dict) -> int:
     return 0
 
 
-def resolve_model_choice(choice: str) -> tuple[str, str | None]:
-    """Map a startup answer to a provider and, when typed, a model id."""
+MODELS = (
+    ("gpt", "gpt-6.2-sol"),
+    ("gpt", "gpt-6.2-astra"),
+    ("claude", "claude-sonnet-5-5"),
+    ("claude", "claude-opus-5-5"),
+)
+
+
+def resolve_model_choice(choice: str) -> tuple[str, str]:
+    """Map a /model answer to a provider and a model id."""
     text = choice.strip()
-    if not text or text == "1" or text.lower() == "gpt":
-        return "gpt", None
-    if text == "2" or text.lower() == "claude":
-        return "claude", None
+    if text.isdigit():
+        index = int(text)
+        if not 1 <= index <= len(MODELS):
+            raise ValueError(f"Choose 1 through {len(MODELS)}, or type a model id.")
+        return MODELS[index - 1]
     lowered = text.lower()
+    for provider, model in MODELS:
+        if lowered == model:
+            return provider, model
     if lowered.startswith("gpt"):
         return "gpt", text
     if lowered.startswith("claude"):
         return "claude", text
-    raise ValueError("Choose 1, 2, gpt, claude, or a model id such as gpt-6.2-astra.")
+    raise ValueError("Choose a number from /model, or type a model id such as gpt-6.2-astra.")
+
+
+def _print_models(settings) -> None:
+    for index, (_provider, model) in enumerate(MODELS, start=1):
+        mark = "  *" if model == settings.model else ""
+        print(f"  {index}  {model}{mark}")
+
+
+def _apply_model(settings, choice: str):
+    provider, model = resolve_model_choice(choice)
+    return load_settings(model, provider)
 
 
 def _read_key(settings):
@@ -255,36 +277,23 @@ def _read_key(settings):
     return settings
 
 
-def _choose_model():
-    print()
-    for index, (name, spec) in enumerate(PROVIDERS.items(), start=1):
-        print(f"  {index}  {name:<8} {spec['default_model']}")
-    print()
-    while True:
-        choice = input("model: ")
-        try:
-            provider, model = resolve_model_choice(choice)
-        except ValueError as exc:
-            print(exc)
-            continue
-        return load_settings(model, provider)
+def _select_model(settings, choice: str):
+    """Apply a /model choice. An empty choice leaves the current model and does not ask for a key."""
+    if not choice.strip():
+        print(setup_hint(settings))
+        return settings
+    settings = _apply_model(settings, choice)
+    print(setup_hint(settings))
+    if not settings.ready:
+        settings = _read_key(settings)
+        print(setup_hint(settings))
+    return settings
 
 
 def session() -> int:
     settings = load_settings()
     print("gpview")
-    shown = None
-    if not settings.ready:
-        try:
-            settings = _choose_model()
-            shown = setup_hint(settings)
-            print(shown)
-            settings = _read_key(settings)
-        except (EOFError, KeyboardInterrupt):
-            print()
-    current = setup_hint(settings)
-    if current != shown:
-        print(current)
+    print(setup_hint(settings))
     messages = [{"role": "system", "content": system_prompt()}]
     while True:
         try:
@@ -315,16 +324,19 @@ def session() -> int:
             continue
         if command == "/model" or command.startswith("/model "):
             chosen = command[6:].strip()
-            if chosen:
-                settings.model = chosen
-            print(setup_hint(settings))
-            if chosen and not settings.ready:
+            if not chosen:
+                _print_models(settings)
                 try:
-                    settings = _read_key(settings)
+                    chosen = input("model: ")
                 except (EOFError, KeyboardInterrupt):
                     print()
                     continue
-                print(setup_hint(settings))
+            try:
+                settings = _select_model(settings, chosen)
+            except ValueError as exc:
+                print(exc)
+            except (EOFError, KeyboardInterrupt):
+                print()
             continue
         if command == "/provider" or command.startswith("/provider "):
             chosen = command[len("/provider"):].strip()
@@ -337,12 +349,6 @@ def session() -> int:
                 print(f"gpview: {exc}", file=sys.stderr)
                 continue
             print(setup_hint(settings))
-            if not settings.ready:
-                try:
-                    settings = _read_key(settings)
-                except (EOFError, KeyboardInterrupt):
-                    print()
-                print(setup_hint(settings))
             continue
         if command == "/key" or command.startswith("/key "):
             chosen = command[len("/key"):].strip()
@@ -363,7 +369,7 @@ def session() -> int:
             print(setup_hint(settings))
             continue
         if not settings.ready:
-            print("No key yet. /key adds it here.")
+            print("Use /model to choose a model.")
             continue
         try:
             _run_chat(parse_request(command), settings, messages)
