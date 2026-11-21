@@ -428,13 +428,37 @@ class AgentTests(unittest.TestCase):
         self.assertEqual(report["nbonds"], 2)
         self.assertIn(">2D<", page)
         self.assertIn(">3D<", page)
-        self.assertIn("canvas", page)
+        self.assertIn(">Space<", page)
+        self.assertIn("radialGradient", page)
+        self.assertIn("#617388", page)
+        self.assertIn("#e06633", page)
+        self.assertIn(">Reset<", page)
+        from gpview_agent.tools.molecule import COLORS, _symbol
+
+        self.assertEqual(len(COLORS), 118)
+        self.assertEqual(COLORS["Fe"], "#e06633")
+        self.assertEqual(COLORS["Og"], "#ff6400")
+        self.assertEqual(_symbol("FE"), "Fe")
+        self.assertEqual(_symbol("26"), "Fe")
+        from gpview_agent.tools.molecule import _bonds, load_atoms
+
+        orders = [bond[2] for bond in _bonds(load_atoms(Path(__file__).resolve().parents[1] / "gpview_agent" / "examples" / "formaldehyde.xyz"))]
+        self.assertEqual(orders.count(2), 1)
 
     def test_show_examples_returns_links(self):
         from gpview_agent.intent import choose_agent, classify_intent
         from gpview_agent.tools.molecule import stop_example_server
 
+        from gpview_agent.router import route
+
         self.assertEqual(classify_intent("can you show some examples", []), "act")
+        self.assertEqual(classify_intent("I want to view the molecule, can you give me an example", []), "act")
+        self.assertEqual(classify_intent("I want to see 3d", []), "act")
+        self.assertEqual(classify_intent("no, where is the link", []), "act")
+        self.assertEqual(classify_intent("how to view a molecule", []), "answer")
+        self.assertEqual(route("I want to view the molecule, can you give me an example", [])[1], "molecule-examples")
+        self.assertEqual(route("I want to see 3d", [])[1], "molecule-examples")
+        self.assertEqual(route("where is the link", [])[1], "molecule-examples")
         self.assertEqual(choose_agent("can you show some examples", [], None), "structure")
         with tempfile.TemporaryDirectory() as tmp:
             try:

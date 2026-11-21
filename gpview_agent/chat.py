@@ -143,7 +143,7 @@ def system_prompt() -> str:
         "When someone asks to see examples and does not give a file, call show_examples and return the links it reports. Each link opens a page with 2D and 3D.",
         "Use the file paths the person gives you. When they name an output file, pass it to the tool.",
         "Restricted open-shell wavefunctions are unsupported.",
-        "After the tools return, answer in plain language and include the numbers and paths they reported.",
+        "After the tools return, answer in plain text and include the numbers, paths, and links they reported. Do not use markdown.",
         "",
         "Skills:",
     ]

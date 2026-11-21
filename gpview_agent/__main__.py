@@ -137,13 +137,28 @@ def _run_chat(parsed: dict, settings, messages: list[dict], write=print, intent:
     text += f"\n\nRoute: {intent}. Agent: {agent}. Skill: {skill_name}."
     if brief:
         text += "\n" + brief
+    ran_examples = False
+    if intent in {"act", "fix"} and skill_name == "molecule-examples" and not parsed["paths"]:
+        try:
+            report = run_request(parsed["message"], [], {"skill": skill_name, "output": parsed["options"].get("output")})
+        except (OSError, ValueError) as exc:
+            write(f"gpview: {exc}")
+            return 1
+        for item in report["results"]:
+            write(_tool_text(item["tool"], item["result"]))
+        ran_examples = True
+        text += (
+            "\nshow_examples already ran. Repeat the index link and each molecule link in plain text. "
+            "Do not say the tool could not run. Do not use markdown.\n"
+            + json.dumps(report["results"])
+        )
     if intent == "answer":
         text += "\nExplain the process. Do not call tools and do not invent numbers."
     elif intent == "plan":
         text += "\nList the steps. Do not run them."
     elif intent == "fix":
         text += "\nThe last attempt failed. Correct it and finish."
-    else:
+    elif not ran_examples:
         text += "\nCall the tools and report the numbers they return."
     messages.append({"role": "user", "content": text})
 
@@ -151,7 +166,12 @@ def _run_chat(parsed: dict, settings, messages: list[dict], write=print, intent:
         write(_tool_text(name, result))
 
     try:
-        outcome = converse(messages, model_complete(settings), on_tool=on_tool, use_tools=intent in {"act", "fix"})
+        outcome = converse(
+            messages,
+            model_complete(settings),
+            on_tool=on_tool,
+            use_tools=intent in {"act", "fix"} and not ran_examples,
+        )
     except (OSError, ValueError, ModelError) as exc:
         write(f"gpview: {exc}")
         return 1

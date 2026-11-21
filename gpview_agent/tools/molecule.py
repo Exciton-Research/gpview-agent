@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import html
 import json
 import math
 import threading
@@ -18,10 +19,38 @@ RADII = {
     "H": 0.31, "C": 0.76, "N": 0.71, "O": 0.66, "F": 0.57, "P": 1.07, "S": 1.05,
     "CL": 1.02, "BR": 1.20, "I": 1.39, "B": 0.84, "SI": 1.11, "NA": 1.66, "MG": 1.41,
 }
-COLORS = {
-    "H": "#d8d8d8", "C": "#303030", "N": "#3040d0", "O": "#d02020", "F": "#30c060",
-    "P": "#d07020", "S": "#d0c020", "CL": "#1fa01f", "BR": "#8b2500", "I": "#9400d3",
+# Jmol CPK colors for Z = 1..109, then the same series continued through Og.
+# The structure studio's ten element colors replace the Jmol values.
+_JMOL = (
+    "FFFFFF D9FFFF CC80FF C2FF00 FFB5B5 909090 3050F8 FF0D0D 90E050 B3E3F5 "
+    "AB5CF2 8AFF00 BFA6A6 F0C8A0 FF8000 FFFF30 1FF01F 80D1E3 8F40D4 3DFF00 "
+    "E6E6E6 BFC2C7 A6A6AB 8A99C7 9C7AC7 E06633 F090A0 50D050 C88033 7D80B0 "
+    "C28F8F 668F8F BD80E3 FFA100 A62929 5CB8D1 702EB0 00FF00 94FFFF 94E0E0 "
+    "73C2C9 54B5B5 3B9E9E 248F8F 0A7D8C 006985 C0C0C0 FFD98F A67573 668080 "
+    "9E63B5 D47A00 940094 429EB0 57178F 00C900 70D4FF FFFFC7 D9FFC7 C7FFC7 "
+    "A3FFC7 8FFFC7 61FFC7 45FFC7 30FFC7 1FFFC7 00FF9C 00E675 00D452 00BF38 "
+    "00AB24 4DC2FF 4DA6FF 2194D6 267DAB 266696 175487 D0D0E0 FFD123 B8B8D0 "
+    "A6544D 575961 9E4FB5 AB5C00 754F45 428296 420066 007D00 70ABFA 00BAFF "
+    "00A1FF 008FFF 0080FF 006BFF 545CF2 785CE3 8A4FE3 A136D4 B31FD4 B31FBA "
+    "B30DA6 BD0D87 C70066 CC0059 D1004F D90045 E00038 E6002E EB0026 F0001E "
+    "F50016 FA000E FF0006 FF1400 FF2800 FF3C00 FF5000 FF6400"
+).split()
+_STUDIO = {
+    "H": "#e6ebec", "C": "#617388", "N": "#4d88f5", "O": "#ef635d", "F": "#91d89b",
+    "P": "#e88e40", "S": "#e9be43", "Cl": "#65c76e", "Br": "#b75746", "I": "#9876cc",
 }
+COLORS = {
+    BY_NUMBER[number]: _STUDIO.get(BY_NUMBER[number], f"#{hexcode.lower()}")
+    for number, hexcode in enumerate(_JMOL, start=1)
+}
+VDW = {
+    "H": 1.2, "C": 1.7, "N": 1.55, "O": 1.52, "F": 1.47, "P": 1.8, "S": 1.8,
+    "CL": 1.75, "BR": 1.85, "I": 1.98, "B": 1.92, "SI": 2.1, "NA": 2.27, "MG": 1.73,
+}
+_MAX_BONDS = {"H": 1, "F": 1, "CL": 1, "BR": 1, "I": 1, "O": 2, "S": 2, "N": 4, "C": 4, "SI": 4}
+
+
+_KNOWN = {symbol.upper(): symbol for symbol in BY_NUMBER.values()}
 
 
 def _symbol(token: str) -> str:
@@ -31,9 +60,10 @@ def _symbol(token: str) -> str:
     letters = "".join(char for char in text if char.isalpha())
     if not letters:
         return "X"
-    if len(letters) > 1 and letters[1].islower():
-        return letters[0].upper() + letters[1].lower()
-    return letters[0].upper() + (letters[1].lower() if len(letters) > 1 and letters[:2].upper() in RADII else "")
+    pair = letters[:2].upper()
+    if pair in _KNOWN:
+        return _KNOWN[pair]
+    return _KNOWN.get(letters[:1].upper(), "X")
 
 
 def _fchk_atoms(path: Path) -> list[tuple[str, float, float, float]]:
@@ -59,13 +89,29 @@ def load_atoms(path: Path) -> list[tuple[str, float, float, float]]:
 
 
 def _bonds(atoms: list[tuple[str, float, float, float]]) -> list[list[int]]:
-    bonds = []
+    """Distance bonds with an order, using the same cutoffs as the structure studio."""
+    candidates = []
     for left in range(len(atoms)):
         for right in range(left + 1, len(atoms)):
+            ideal = RADII.get(atoms[left][0].upper(), 0.77) + RADII.get(atoms[right][0].upper(), 0.77)
             distance = math.dist(atoms[left][1:], atoms[right][1:])
-            limit = (RADII.get(atoms[left][0].upper(), 0.77) + RADII.get(atoms[right][0].upper(), 0.77)) * 1.3
-            if 0.4 < distance <= limit:
-                bonds.append([left, right])
+            if distance <= 0.4:
+                continue
+            ratio = distance / ideal
+            if ratio < 1.3:
+                candidates.append((ratio, left, right))
+    candidates.sort()
+    degree = [0] * len(atoms)
+    bonds = []
+    for ratio, left, right in candidates:
+        if degree[left] >= _MAX_BONDS.get(atoms[left][0].upper(), 6):
+            continue
+        if degree[right] >= _MAX_BONDS.get(atoms[right][0].upper(), 6):
+            continue
+        order = 3 if ratio < 0.78 else 2 if ratio < 0.9 else 1
+        bonds.append([left, right, order])
+        degree[left] += 1
+        degree[right] += 1
     return bonds
 
 
@@ -108,98 +154,12 @@ def _project(atoms: list[tuple[str, float, float, float]]) -> list[list[float]]:
     ]
 
 
+_VIEWER = (Path(__file__).with_name("viewer_template.html")).read_text()
+
+
 def _page(title: str, payload: dict) -> str:
-    data = json.dumps(payload)
-    return f"""<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<title>{title}</title>
-<style>
-body {{ margin: 0; font-family: sans-serif; background: #111; color: #eee; }}
-header {{ display: flex; gap: 12px; align-items: center; padding: 10px 14px; }}
-button {{ background: #222; color: #eee; border: 1px solid #555; padding: 6px 12px; }}
-button.on {{ background: #eee; color: #111; }}
-canvas {{ width: 100vw; height: calc(100vh - 52px); display: block; }}
-</style>
-</head>
-<body>
-<header>
-<strong id="title"></strong>
-<button id="flat" class="on">2D</button>
-<button id="solid">3D</button>
-<span id="note"></span>
-</header>
-<canvas id="view"></canvas>
-<script>
-const molecule = {data};
-const canvas = document.getElementById("view");
-const ctx = canvas.getContext("2d");
-let mode = "2d";
-let yaw = 0.6, pitch = 0.4, scale = 1, drag = null;
-document.getElementById("title").textContent = molecule.title + "  " + molecule.atoms.length + " atoms";
-document.getElementById("note").textContent = "Drag to rotate the 3D view. The 2D view is the best-fit plane.";
-function resize() {{
-  canvas.width = canvas.clientWidth * devicePixelRatio;
-  canvas.height = canvas.clientHeight * devicePixelRatio;
-  draw();
-}}
-function color(symbol) {{ return molecule.colors[symbol] || "#888888"; }}
-function radius(symbol) {{ return symbol === "H" ? 0.28 : 0.42; }}
-function project3(atom) {{
-  const x = atom.x, y = atom.y, z = atom.z;
-  const cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch);
-  const x1 = cy * x + sy * z;
-  const z1 = -sy * x + cy * z;
-  const y1 = cp * y - sp * z1;
-  const z2 = sp * y + cp * z1;
-  return [x1, y1, z2];
-}}
-function draw() {{
-  ctx.setTransform(1, 0, 0, 1, 0, 0);
-  ctx.clearRect(0, 0, canvas.width, canvas.height);
-  const points = molecule.atoms.map(atom => mode === "2d" ? [atom.u, atom.v, 0] : project3(atom));
-  let max = 1;
-  points.forEach(point => {{ max = Math.max(max, Math.abs(point[0]), Math.abs(point[1])); }});
-  const fit = Math.min(canvas.width, canvas.height) * 0.38 * scale / max;
-  const map = points.map(point => [canvas.width / 2 + point[0] * fit, canvas.height / 2 - point[1] * fit, point[2]]);
-  const order = map.map((point, index) => [point[2], index]).sort((a, b) => a[0] - b[0]);
-  ctx.lineWidth = Math.max(2, fit * 0.08);
-  ctx.strokeStyle = "#9aa";
-  molecule.bonds.forEach(bond => {{
-    const a = map[bond[0]], b = map[bond[1]];
-    ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
-  }});
-  order.forEach(item => {{
-    const atom = molecule.atoms[item[1]];
-    const point = map[item[1]];
-    ctx.beginPath();
-    ctx.fillStyle = color(atom.symbol);
-    ctx.arc(point[0], point[1], radius(atom.symbol) * fit, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = "#fff";
-    ctx.font = "14px sans-serif";
-    ctx.fillText(atom.symbol, point[0] + 4, point[1] - 4);
-  }});
-}}
-document.getElementById("flat").onclick = () => {{ mode = "2d"; document.getElementById("flat").className = "on"; document.getElementById("solid").className = ""; draw(); }};
-document.getElementById("solid").onclick = () => {{ mode = "3d"; document.getElementById("solid").className = "on"; document.getElementById("flat").className = ""; draw(); }};
-canvas.onpointerdown = event => {{ drag = [event.clientX, event.clientY]; }};
-canvas.onpointerup = () => {{ drag = null; }};
-canvas.onpointermove = event => {{
-  if (!drag || mode !== "3d") return;
-  yaw += (event.clientX - drag[0]) * 0.01;
-  pitch += (event.clientY - drag[1]) * 0.01;
-  drag = [event.clientX, event.clientY];
-  draw();
-}};
-canvas.onwheel = event => {{ scale *= event.deltaY > 0 ? 0.9 : 1.1; event.preventDefault(); draw(); }};
-addEventListener("resize", resize);
-resize();
-</script>
-</body>
-</html>
-"""
+    data = json.dumps(payload).replace("<", "\\u003c")
+    return _VIEWER.replace("__TITLE__", html.escape(title)).replace("__DATA__", data)
 
 
 def _payload(title: str, atoms: list[tuple[str, float, float, float]]) -> dict:
@@ -207,7 +167,15 @@ def _payload(title: str, atoms: list[tuple[str, float, float, float]]) -> dict:
     return {
         "title": title,
         "atoms": [
-            {"symbol": symbol, "x": x, "y": y, "z": z, "u": plane[index][0], "v": plane[index][1]}
+            {
+                "symbol": symbol,
+                "x": x,
+                "y": y,
+                "z": z,
+                "u": plane[index][0],
+                "v": plane[index][1],
+                "radius": VDW.get(symbol.upper(), 1.7),
+            }
             for index, (symbol, x, y, z) in enumerate(atoms)
         ],
         "bonds": _bonds(atoms),
@@ -220,16 +188,17 @@ def view_molecule(arguments: dict) -> dict:
     atoms = load_atoms(path)
     if not atoms:
         raise ToolError("no atoms to draw")
-    payload = _payload(path.name, atoms)
+    title = _title(path) if path.suffix.lower() == ".xyz" else path.stem
+    payload = _payload(title, atoms)
     output = Path(arguments["output"]) if arguments.get("output") else path.with_suffix(".html")
-    output.write_text(_page(path.name, payload))
+    output.write_text(_page(title, payload))
     return ok(
         {
             "output": str(output),
             "natoms": len(atoms),
             "nbonds": len(payload["bonds"]),
             "views": ["2d", "3d"],
-            "note": "Open this HTML file in a browser. 2D is the best-fit plane. 3D rotates by dragging. Bonds are distance cutoffs, not bond orders.",
+            "note": "Open this HTML file in a browser. 2D is the best-fit plane, 3D is ball-and-stick, and Space is space-filling. Bond orders are estimated from covalent distances.",
         }
     )
 
@@ -269,16 +238,17 @@ def _index(items: list[dict]) -> str:
 <meta charset="utf-8">
 <title>GPView examples</title>
 <style>
-body {{ margin: 0; font-family: sans-serif; background: #111; color: #eee; }}
-main {{ max-width: 40rem; padding: 28px 22px; }}
-a {{ color: #9cf; }}
-li {{ margin: 10px 0; }}
+body {{ margin: 0; font-family: system-ui, sans-serif; background: #18181b; color: #fafafa; }}
+main {{ max-width: 40rem; padding: 32px 24px; }}
+a {{ color: #fafafa; }}
+li {{ margin: 12px 0; }}
+p {{ color: #a1a1aa; }}
 </style>
 </head>
 <body>
 <main>
 <h1>GPView examples</h1>
-<p>Each link opens one molecule. Use 2D for the best-fit plane and 3D to rotate.</p>
+<p>Each link opens one molecule. 2D is the best-fit plane, 3D rotates, and Space is space-filling.</p>
 <ul>
 {rows}
 </ul>
@@ -356,7 +326,7 @@ def show_examples(arguments: dict) -> dict:
             "links": "\n".join(f"{item['name']}: {item['link']}" for item in examples),
             "examples": examples,
             "views": ["2d", "3d"],
-            "note": "Open the index link in a browser. Each molecule has 2D and 3D. These links stay up while gpview is running. Bonds are distance cutoffs, not bond orders.",
+            "note": "Open the index link in a browser. 2D is the best-fit plane, 3D is ball-and-stick, and Space is space-filling. These links stay up while gpview is running.",
         }
     )
 

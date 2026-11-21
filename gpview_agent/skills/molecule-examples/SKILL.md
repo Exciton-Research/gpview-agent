@@ -16,7 +16,7 @@ Load this skill when the person asks to see examples, example molecules, or a de
 
 1. Call show_examples. It loads the built-in molecules and writes one browser page for each.
 2. Report the index link and each molecule link exactly as the tool returned them.
-3. Say each page has a 2D button and a 3D button. 2D is the best-fit plane. 3D rotates by dragging.
+3. Say each page has 2D, 3D, and Space. 2D is the best-fit plane. 3D is ball-and-stick. Space is space-filling.
 4. Say the links stay available while this gpview session is running.
 
 ## Pitfalls

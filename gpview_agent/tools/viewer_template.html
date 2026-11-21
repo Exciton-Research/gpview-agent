@@ -1,0 +1,280 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>__TITLE__</title>
+<style>
+:root { color-scheme: dark; }
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  background: radial-gradient(ellipse at 50% 38%, #34586a 0%, #1a303c 46%, #0c141b 100%);
+  color: #fff;
+  font-family: system-ui, sans-serif;
+  user-select: none;
+}
+header, footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+}
+footer {
+  background: #18181b;
+  border-top: 1px solid #27272a;
+  color: #a1a1aa;
+}
+.brand { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.brand strong { font-size: 14px; font-weight: 500; }
+#meta, #note, .legend { color: #d4d4d8; font-size: 14px; }
+.controls { display: flex; flex-wrap: wrap; gap: 4px; }
+button {
+  border: 1px solid #71717a;
+  background: transparent;
+  color: #e4e4e7;
+  border-radius: 6px;
+  padding: 4px 10px;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+button.on { background: #fff; color: #18181b; border-color: #fff; }
+button:disabled { opacity: 0.4; cursor: default; }
+#stage {
+  flex: 1;
+  min-height: 0;
+  background: transparent;
+}
+svg { width: 100%; height: 100%; display: block; touch-action: none; cursor: grab; }
+svg:active { cursor: grabbing; }
+.legend { display: flex; gap: 12px; align-items: center; }
+.legend b {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: 6px;
+  border-radius: 50%;
+  border: 1px solid rgba(0, 0, 0, 0.1);
+  vertical-align: -1px;
+}
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <strong id="title"></strong>
+    <span id="meta"></span>
+  </div>
+  <div class="controls">
+    <button id="flat">2D</button>
+    <button id="solid" class="on">3D</button>
+    <button id="space">Space</button>
+  </div>
+  <div class="controls">
+    <button id="out" aria-label="Zoom out">−</button>
+    <button id="in" aria-label="Zoom in">+</button>
+    <button id="reset">Reset</button>
+  </div>
+</header>
+<div id="stage" tabindex="0" aria-label="Structure viewer"></div>
+<footer>
+  <span id="note"></span>
+  <span class="legend" id="legend"></span>
+</footer>
+<script>
+const molecule = __DATA__;
+const stage = document.getElementById("stage");
+const note = document.getElementById("note");
+const home = { yaw: 0.17, pitch: -0.26, zoom: 1 };
+const view = { mode: "3d", hover: -1, ...home };
+let drag = null;
+
+document.getElementById("title").textContent = molecule.title;
+document.getElementById("meta").textContent = molecule.atoms.length + " atoms · " + molecule.bonds.length + " bonds";
+const seen = [];
+molecule.atoms.forEach(atom => { if (!seen.includes(atom.symbol)) seen.push(atom.symbol); });
+document.getElementById("legend").innerHTML = seen.map(symbol => '<span><b style="background:' + color(symbol) + '"></b>' + symbol + "</span>").join("");
+
+function color(symbol) {
+  const key = symbol.length < 2 ? symbol.toUpperCase() : symbol[0].toUpperCase() + symbol.slice(1).toLowerCase();
+  return (molecule.colors && (molecule.colors[key] || molecule.colors[symbol])) || "#ca8fb9";
+}
+function shade(hex, amount) {
+  const value = parseInt(hex.slice(1), 16);
+  const channel = shift => Math.max(0, Math.min(255, ((value >> shift) & 255) + amount)).toString(16).padStart(2, "0");
+  return "#" + channel(16) + channel(8) + channel(0);
+}
+function hint() {
+  if (view.hover >= 0) {
+    const atom = molecule.atoms[view.hover];
+    note.textContent = atom.symbol + "   " + atom.x.toFixed(3) + "  " + atom.y.toFixed(3) + "  " + atom.z.toFixed(3) + " Å";
+    return;
+  }
+  note.textContent = view.mode === "2d"
+    ? "Best-fit plane. Scroll to zoom."
+    : view.mode === "space"
+      ? "Space-filling. Drag or use arrow keys."
+      : "Drag or use arrow keys.";
+}
+function project(x, y, z, scale) {
+  const depth = z * Math.cos(view.yaw) - x * Math.sin(view.yaw);
+  const sx = scale * (x * Math.cos(view.yaw) + z * Math.sin(view.yaw));
+  const sy = -scale * (y * Math.cos(view.pitch) - depth * Math.sin(view.pitch));
+  const sz = scale * (depth * Math.cos(view.pitch) + y * Math.sin(view.pitch));
+  const persp = 460 / (460 - sz);
+  return { x: 220 + sx * persp, y: 165 + sy * persp, z: sz, persp };
+}
+function layout() {
+  const count = molecule.atoms.length || 1;
+  const center = molecule.atoms.reduce((sum, atom) => [sum[0] + atom.x, sum[1] + atom.y, sum[2] + atom.z], [0, 0, 0]).map(value => value / count);
+  const positions = molecule.atoms.map(atom => view.mode === "2d"
+    ? [atom.u, atom.v, 0]
+    : [atom.x - center[0], atom.y - center[1], atom.z - center[2]]);
+  const space = view.mode === "space";
+  const extent = Math.max(...positions.map((position, index) => Math.hypot(...position) + (space ? molecule.atoms[index].radius : 0.5)), 0.5);
+  const scale = (142 * view.zoom) / extent;
+  const yaw = view.yaw;
+  const pitch = view.pitch;
+  if (view.mode === "2d") { view.yaw = 0; view.pitch = 0; }
+  const points = positions.map(position => project(position[0], position[1], position[2], scale));
+  view.yaw = yaw;
+  view.pitch = pitch;
+  return { positions, points, scale, space };
+}
+function atomRadius(index, placed) {
+  const heavy = molecule.atoms[index].symbol !== "H";
+  const body = placed.space ? 1 : heavy ? 0.3 : 0.18;
+  return placed.scale * molecule.atoms[index].radius * body * placed.points[index].persp;
+}
+function render() {
+  const placed = layout();
+  const { positions, points, scale, space } = placed;
+  const shapes = [];
+  if (!space) {
+    molecule.bonds.forEach(bond => {
+      const a = bond[0], b = bond[1], order = bond[2] || 1;
+      const from = positions[a], to = positions[b];
+      if (!from || !to) return;
+      const baseStart = project(from[0], from[1], from[2], scale);
+      const baseEnd = project(to[0], to[1], to[2], scale);
+      const strands = Math.max(1, Math.round(order));
+      const separation = Math.min(16, Math.max(6, scale * 0.2));
+      const dx0 = baseEnd.x - baseStart.x, dy0 = baseEnd.y - baseStart.y;
+      const span0 = Math.hypot(dx0, dy0) || 1;
+      const px = -dy0 / span0, py = dx0 / span0;
+      for (let strand = 0; strand < strands; strand++) {
+        const gap = (strand - (strands - 1) / 2) * separation;
+        const start = { x: baseStart.x + px * gap, y: baseStart.y + py * gap, z: baseStart.z, persp: baseStart.persp };
+        const end = { x: baseEnd.x + px * gap, y: baseEnd.y + py * gap, z: baseEnd.z, persp: baseEnd.persp };
+        const dx = end.x - start.x, dy = end.y - start.y;
+        const span = Math.hypot(dx, dy) || 1;
+        const ux = dx / span, uy = dy / span;
+        [[a, start, end, 1], [b, end, start, -1]].forEach(piece => {
+          const index = piece[0], point = piece[1], other = piece[2], outward = piece[3];
+          const inset = Math.min(atomRadius(index, placed) * 0.82, span * 0.42);
+          const x1 = point.x + ux * outward * inset;
+          const y1 = point.y + uy * outward * inset;
+          const width = Math.max(1.6, scale * (strands > 1 ? 0.075 : 0.1) * ((point.persp + other.persp) / 2));
+          const element = molecule.atoms[index].symbol;
+          const stroke = shade(color(element), element === "H" ? 8 : -28);
+          shapes.push({
+            z: (3 * point.z + other.z) / 4 - 0.4,
+            svg: '<line x1="' + x1.toFixed(2) + '" y1="' + y1.toFixed(2) + '" x2="' + ((start.x + end.x) / 2).toFixed(2) + '" y2="' + ((start.y + end.y) / 2).toFixed(2) + '" stroke="' + stroke + '" stroke-width="' + width.toFixed(2) + '" stroke-linecap="round"/>'
+          });
+        });
+      }
+    });
+  }
+  molecule.atoms.forEach((atom, index) => {
+    const point = points[index];
+    const radius = atomRadius(index, placed);
+    const light = atom.symbol === "H" && !space;
+    const label = !space && atom.symbol !== "C" && atom.symbol !== "H";
+    const ink = ["N", "O", "P", "Br", "I"].includes(atom.symbol) ? "#fff" : "#1c1917";
+    const halo = ["N", "O", "P", "Br", "I"].includes(atom.symbol) ? "rgba(0,0,0,0.55)" : "rgba(255,255,255,0.8)";
+    let svg = "";
+    if (index === view.hover) svg += '<circle cx="' + point.x.toFixed(2) + '" cy="' + point.y.toFixed(2) + '" r="' + (radius + 4).toFixed(2) + '" fill="none" stroke="#ffffff" stroke-width="1.6"/>';
+    svg += '<ellipse cx="' + point.x.toFixed(2) + '" cy="' + (point.y + radius * 0.82).toFixed(2) + '" rx="' + (radius * 0.78).toFixed(2) + '" ry="' + (radius * 0.24).toFixed(2) + '" fill="#02060a" opacity="' + (light ? 0.12 : 0.28) + '"/>';
+    svg += '<circle data-atom="' + index + '" cx="' + point.x.toFixed(2) + '" cy="' + point.y.toFixed(2) + '" r="' + radius.toFixed(2) + '" fill="url(#atom-' + atom.symbol + ')" opacity="' + (light ? 0.92 : 1) + '"/>';
+    svg += '<ellipse cx="' + (point.x - radius * 0.28).toFixed(2) + '" cy="' + (point.y - radius * 0.34).toFixed(2) + '" rx="' + (radius * 0.32).toFixed(2) + '" ry="' + (radius * 0.2).toFixed(2) + '" fill="#fff" opacity="' + (light ? 0.45 : 0.72) + '"/>';
+    if (label) {
+      svg += '<text x="' + point.x.toFixed(2) + '" y="' + (point.y + radius * 0.05).toFixed(2) + '" text-anchor="middle" dominant-baseline="central" font-size="' + Math.max(8, radius * (atom.symbol.length > 1 ? 0.52 : 0.68)).toFixed(1) + '" font-weight="600" fill="' + ink + '" stroke="' + halo + '" stroke-width="' + Math.max(0.6, radius * 0.06).toFixed(2) + '" paint-order="stroke" font-family="system-ui,sans-serif">' + atom.symbol + "</text>";
+    }
+    shapes.push({ z: point.z, svg });
+  });
+  const defs = seen.map(symbol => {
+    const hex = color(symbol);
+    return '<radialGradient id="atom-' + symbol + '" cx="32%" cy="28%" r="70%"><stop offset="0%" stop-color="' + shade(hex, 78) + '"/><stop offset="42%" stop-color="' + hex + '"/><stop offset="100%" stop-color="' + shade(hex, -78) + '"/></radialGradient>';
+  }).join("");
+  const body = shapes.sort((left, right) => left.z - right.z).map(shape => shape.svg).join("");
+  stage.innerHTML = '<svg viewBox="0 0 440 330" role="img" aria-label="3D structure of ' + molecule.title + '">'
+    + "<defs>" + defs + "</defs>"
+    + '<ellipse cx="220" cy="292" rx="92" ry="12" fill="#02060a" opacity="0.28"/>'
+    + body + "</svg>";
+  hint();
+}
+function setMode(mode) {
+  view.mode = mode;
+  document.getElementById("flat").classList.toggle("on", mode === "2d");
+  document.getElementById("solid").classList.toggle("on", mode === "3d");
+  document.getElementById("space").classList.toggle("on", mode === "space");
+  render();
+}
+function setZoom(next) {
+  view.zoom = Math.max(0.5, Math.min(3, next));
+  document.getElementById("out").disabled = view.zoom <= 0.5;
+  document.getElementById("in").disabled = view.zoom >= 3;
+  render();
+}
+document.getElementById("flat").onclick = () => setMode("2d");
+document.getElementById("solid").onclick = () => setMode("3d");
+document.getElementById("space").onclick = () => setMode("space");
+document.getElementById("out").onclick = () => setZoom(view.zoom - 0.25);
+document.getElementById("in").onclick = () => setZoom(view.zoom + 0.25);
+document.getElementById("reset").onclick = () => { Object.assign(view, home); setZoom(1); };
+stage.addEventListener("pointerdown", event => {
+  if (view.mode === "2d") return;
+  stage.setPointerCapture(event.pointerId);
+  drag = { id: event.pointerId, x: event.clientX, y: event.clientY };
+});
+stage.addEventListener("pointerup", () => { drag = null; });
+stage.addEventListener("pointermove", event => {
+  if (!drag || drag.id !== event.pointerId) {
+    const hit = event.target && event.target.closest ? event.target.closest("[data-atom]") : null;
+    const next = hit ? Number(hit.getAttribute("data-atom")) : -1;
+    if (next !== view.hover) { view.hover = next; render(); }
+    return;
+  }
+  view.yaw += (event.clientX - drag.x) * 0.012;
+  view.pitch += (event.clientY - drag.y) * 0.012;
+  drag = { id: event.pointerId, x: event.clientX, y: event.clientY };
+  render();
+});
+stage.addEventListener("pointerleave", () => {
+  if (drag) return;
+  if (view.hover !== -1) { view.hover = -1; render(); }
+});
+stage.addEventListener("wheel", event => {
+  event.preventDefault();
+  setZoom(view.zoom + (event.deltaY > 0 ? -0.12 : 0.12));
+}, { passive: false });
+stage.addEventListener("keydown", event => {
+  const step = { ArrowLeft: [-0.15, 0], ArrowRight: [0.15, 0], ArrowUp: [0, -0.15], ArrowDown: [0, 0.15] }[event.key];
+  if (!step || view.mode === "2d") return;
+  event.preventDefault();
+  view.yaw += step[0];
+  view.pitch += step[1];
+  render();
+});
+stage.addEventListener("dblclick", () => { Object.assign(view, home); setZoom(1); });
+addEventListener("resize", render);
+render();
+</script>
+</body>
+</html>

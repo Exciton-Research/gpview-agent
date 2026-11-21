@@ -41,9 +41,13 @@ SPECIALISTS = {
 
 
 def wants_examples(message: str) -> bool:
+    """True when the person wants a sample molecule and did not give a file."""
     text = " ".join(message.lower().split())
+    if any(word in text for word in ("orbital", "cube", "density", "isosurface")):
+        return False
     phrases = (
         "some examples",
+        "an example",
         "show examples",
         "see examples",
         "load examples",
@@ -52,14 +56,24 @@ def wants_examples(message: str) -> bool:
         "example structures",
         "example structure",
         "give examples",
+        "give me an example",
         "list examples",
+        "where is the link",
+        "where's the link",
+        "wheres the link",
     )
-    return any(phrase in text for phrase in phrases)
+    if any(phrase in text for phrase in phrases):
+        return True
+    if text.startswith(("how ", "why ", "explain", "what ", "what's", "whats", "describe")):
+        return False
+    seeing = any(word in text for word in ("view", "show", "see", "visualize", "visualise", "look at"))
+    molecule = any(word in text for word in ("molecule", "molecules", "3d", "2d", "ball-and-stick", "ball and stick"))
+    return seeing and molecule
 
 
 def route(message: str, paths: list[str]) -> tuple[str, str]:
     text = message.lower()
-    if wants_examples(text) and not any(word in text for word in ("orbital", "cube", "density", "isosurface")):
+    if wants_examples(text) and not paths:
         return "structure", "molecule-examples"
     kinds = []
     for raw in paths:

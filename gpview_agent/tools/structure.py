@@ -7,11 +7,17 @@ from pathlib import Path
 
 from gpview_agent.registry import ToolError, ok, registry
 
-SYMBOLS = {
-    "H": 1, "HE": 2, "LI": 3, "BE": 4, "B": 5, "C": 6, "N": 7, "O": 8, "F": 9,
-    "NE": 10, "NA": 11, "MG": 12, "AL": 13, "SI": 14, "P": 15, "S": 16, "CL": 17,
-}
-BY_NUMBER = {number: symbol.title() if len(symbol) == 1 else symbol[0] + symbol[1].lower() for symbol, number in SYMBOLS.items()}
+_ELEMENT_SYMBOLS = (
+    "H He Li Be B C N O F Ne Na Mg Al Si P S Cl Ar K Ca "
+    "Sc Ti V Cr Mn Fe Co Ni Cu Zn Ga Ge As Se Br Kr Rb Sr "
+    "Y Zr Nb Mo Tc Ru Rh Pd Ag Cd In Sn Sb Te I Xe Cs Ba "
+    "La Ce Pr Nd Pm Sm Eu Gd Tb Dy Ho Er Tm Yb Lu Hf Ta "
+    "W Re Os Ir Pt Au Hg Tl Pb Bi Po At Rn Fr Ra Ac Th Pa "
+    "U Np Pu Am Cm Bk Cf Es Fm Md No Lr Rf Db Sg Bh Hs Mt "
+    "Ds Rg Cn Nh Fl Mc Lv Ts Og"
+).split()
+SYMBOLS = {symbol.upper(): number for number, symbol in enumerate(_ELEMENT_SYMBOLS, start=1)}
+BY_NUMBER = {number: symbol for number, symbol in enumerate(_ELEMENT_SYMBOLS, start=1)}
 
 
 def classify(path: Path) -> str:
