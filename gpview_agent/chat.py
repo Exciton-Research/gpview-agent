@@ -47,6 +47,7 @@ class Settings:
     api_key: str = ""
     base_url: str = "https://api.openai.com/v1"
     model: str = ""
+    effort: str = "medium"
 
     @property
     def ready(self) -> bool:
@@ -165,9 +166,9 @@ def user_message(text: str, paths: list[str], options: dict) -> str:
     return "\n\n".join(part for part in parts if part)
 
 
-def converse(messages: list[dict], complete, limit: int = 12, on_tool=None) -> dict:
+def converse(messages: list[dict], complete, limit: int = 12, on_tool=None, use_tools: bool = True) -> dict:
     """Run tool calls until the model answers. `complete(messages, tools)` returns one assistant message."""
-    tools = registry.definitions()
+    tools = registry.definitions() if use_tools else []
     results = []
     for _ in range(limit):
         message = complete(messages, tools)
@@ -304,7 +305,7 @@ def openai_complete(settings: Settings):
                 "model": settings.model,
                 "instructions": instructions,
                 "input": items,
-                "reasoning": {"effort": "low"},
+                "reasoning": {"effort": settings.effort or "medium"},
                 "store": False,
             }
             if tools:

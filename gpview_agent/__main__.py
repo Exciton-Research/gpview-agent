@@ -19,10 +19,11 @@ from gpview_agent.chat import (
     user_message,
 )
 from gpview_agent import __version__
+from gpview_agent.intent import choose_agent, classify_intent
 from gpview_agent.loop import render, run_request
 from gpview_agent.router import SPECIALISTS
 from gpview_agent.screen import SessionView
-from gpview_agent.skills_loader import load_skills
+from gpview_agent.skills_loader import load_skills, steps_of
 
 HELP = """\
 usage: gpview [request] [files...] [options]
@@ -110,14 +111,42 @@ def _tool_text(name: str, result: dict) -> str:
     return "\n".join(lines)
 
 
-def _run_chat(parsed: dict, settings, messages: list[dict], write=print) -> int:
-    messages.append({"role": "user", "content": user_message(parsed["message"], parsed["paths"], parsed["options"])})
+def _agent_brief(agent: str) -> str:
+    spec = SPECIALISTS.get(agent)
+    if spec is None:
+        return ""
+    lines = [spec["purpose"]]
+    skills = load_skills()
+    for name in spec["skills"]:
+        skill = skills.get(name)
+        if skill is None:
+            continue
+        lines.append(skill["description"])
+        lines.extend(steps_of(skill["body"])[:4])
+    return "\n".join(lines)
+
+
+def _run_chat(parsed: dict, settings, messages: list[dict], write=print, intent: str = "act", agent: str | None = None) -> int:
+    text = user_message(parsed["message"], parsed["paths"], parsed["options"])
+    brief = _agent_brief(agent) if agent else ""
+    text += f"\n\nRoute: {intent}. Agent: {agent or 'auto'}."
+    if brief:
+        text += "\n" + brief
+    if intent == "answer":
+        text += "\nExplain the process. Do not call tools and do not invent numbers."
+    elif intent == "plan":
+        text += "\nList the steps. Do not run them."
+    elif intent == "fix":
+        text += "\nThe last attempt failed. Correct it and finish."
+    else:
+        text += "\nCall the tools and report the numbers they return."
+    messages.append({"role": "user", "content": text})
 
     def on_tool(name: str, result: dict) -> None:
         write(_tool_text(name, result))
 
     try:
-        outcome = converse(messages, model_complete(settings), on_tool=on_tool)
+        outcome = converse(messages, model_complete(settings), on_tool=on_tool, use_tools=intent in {"act", "fix"})
     except (OSError, ValueError, ModelError) as exc:
         write(f"gpview: {exc}")
         return 1
@@ -302,9 +331,19 @@ def _select_model(settings, choice: str, say=print, read_secret=None):
 def _shortcuts() -> str:
     return "\n".join(
         [
-            "/model   choose a model, then add its key",
-            "/key     add the key for the current model",
-            "/skills  /agents  /clear  /help  /quit",
+            "Agents",
+            "  /            commands. The list filters as you type.",
+            "  /agents      choose structure, cube, spectra, wavefunction, or density",
+            "  /answer      explain",
+            "  /plan        list the steps",
+            "  /act         run the tools",
+            "  /fix         repair a failed step",
+            "  /model       choose the model",
+            "  /effort      low, medium, or high",
+            "",
+            "A normal request is routed before the model speaks.",
+            "answer explains, plan lists steps, act runs tools, and fix repairs a failure.",
+            "? closes this.",
         ]
     )
 
@@ -312,6 +351,8 @@ def _shortcuts() -> str:
 def session() -> int:
     settings = load_settings()
     messages = [{"role": "system", "content": system_prompt()}]
+    pending_intent = None
+    chosen_agent = None
     with SessionView(__version__) as screen:
         def say(text: str) -> None:
             screen.add(text)
@@ -343,8 +384,34 @@ def session() -> int:
                 continue
             if command == "/clear":
                 messages[:] = [{"role": "system", "content": system_prompt()}]
+                pending_intent = None
+                chosen_agent = None
                 screen.transcript.clear()
                 continue
+            if command == "/effort" or command.startswith("/effort "):
+                choice = command[len("/effort"):].strip()
+                if choice not in {"low", "medium", "high"}:
+                    say("Reasoning effort: low, medium, or high.")
+                    continue
+                settings.effort = choice
+                say(f"Reasoning effort {choice}.")
+                continue
+            route_name = command.split(" ", 1)[0]
+            if route_name in {"/answer", "/plan", "/act", "/fix"}:
+                pending_intent = route_name[1:]
+                rest = command[len(route_name):].strip()
+                if not rest:
+                    say(f"Next request will {pending_intent}.")
+                    continue
+                command = rest
+            agent_name = command.split(" ", 1)[0][1:]
+            if command.startswith("/") and agent_name in SPECIALISTS:
+                chosen_agent = agent_name
+                rest = command.split(" ", 1)[1].strip() if " " in command else ""
+                say(f"{chosen_agent}: {SPECIALISTS[chosen_agent]['purpose']}")
+                if not rest:
+                    continue
+                command = rest
             if command == "/model" or command.startswith("/model "):
                 chosen = command[6:].strip()
                 if not chosen:
@@ -396,7 +463,12 @@ def session() -> int:
             if not settings.ready:
                 say("Use /model to choose a model.")
                 continue
+            parsed = parse_request(command)
+            intent = pending_intent or classify_intent(parsed["message"], parsed["paths"])
+            pending_intent = None
+            agent = choose_agent(parsed["message"], parsed["paths"], chosen_agent)
             screen.add(f"you  {command}")
+            screen.add(f"{intent} · {agent}")
             screen.busy = True
             screen.draw(settings)
 
@@ -406,9 +478,18 @@ def session() -> int:
                 _screen.draw(_settings)
 
             try:
-                _run_chat(parse_request(command), settings, messages, write)
+                code = _run_chat(parsed, settings, messages, write, intent, agent)
             except (OSError, ValueError) as exc:
                 write(f"gpview: {exc}")
+                code = 1
+            if code and intent != "fix":
+                screen.add("fix · " + agent)
+                screen.busy = True
+                screen.draw(settings)
+                try:
+                    _run_chat(parsed, settings, messages, write, "fix", agent)
+                except (OSError, ValueError) as exc:
+                    write(f"gpview: {exc}")
             screen.busy = False
             screen.draw(settings)
 

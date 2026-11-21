@@ -1,0 +1,34 @@
+"""Decide what the person wants before any tool runs."""
+
+from __future__ import annotations
+
+from gpview_agent.router import route
+
+
+def classify_intent(message: str, paths: list[str], failed: bool = False) -> str:
+    """Return answer, plan, act, or fix."""
+    text = message.lower().strip()
+    if failed or any(word in text for word in ("fix", "failed", "error", "retry", "wrong")):
+        return "fix"
+    if text.startswith(("plan ", "plan the", "what should", "which steps", "workflow")) or " plan " in f" {text} ":
+        return "plan"
+    asks = text.startswith(("how", "what", "why", "explain", "tell me", "describe", "what's", "whats"))
+    acts = any(
+        word in text
+        for word in ("compute", "calculate", "build", "write", "run", "make", "square", "convert", "extract", "plot", "visualize", "slice")
+    )
+    if asks and not acts:
+        return "answer"
+    if paths or acts:
+        return "act"
+    return "answer"
+
+
+def choose_agent(message: str, paths: list[str], chosen: str | None = None) -> str:
+    if chosen:
+        return chosen
+    text = message.lower()
+    if any(word in text for word in ("wave", "orbital", "fchk", "wfx", "rwf", "natural")):
+        return "wavefunction"
+    specialist, _skill = route(message, paths)
+    return specialist

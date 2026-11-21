@@ -313,7 +313,31 @@ class AgentTests(unittest.TestCase):
         joined = "\n".join(welcome)
         self.assertIn("GPView  1.2.0", joined)
         self.assertIn("wave function analysis and visualization", joined)
-        self.assertIn("gpt-6.2-sol  ready", joined)
+        self.assertIn("gpt-6.2-sol medium  ready", joined)
+        menu = render_frame(
+            width=80,
+            height=24,
+            version="1.2.0",
+            directory="~/legacy-GPView",
+            model="gpt-6.2-sol",
+            state="ready",
+            transcript=[],
+            composer="/mod",
+            menu=[("/model", "choose the model")],
+            menu_index=0,
+        )
+        self.assertIn("/model", "\n".join(menu))
+        self.assertIn("choose the model", "\n".join(menu))
+        from gpview_agent.commands import matching_commands
+        from gpview_agent.intent import choose_agent, classify_intent
+
+        self.assertEqual(matching_commands("/mod")[0][0], "/model")
+        self.assertTrue(any(name == "/wavefunction" for name, _text in matching_commands("/wave")))
+        self.assertEqual(classify_intent("how to analyze wavefunction", []), "answer")
+        self.assertEqual(classify_intent("plan the cube work", []), "plan")
+        self.assertEqual(classify_intent("square this cube", ["orbital.cube"]), "act")
+        self.assertEqual(classify_intent("retry that", []), "fix")
+        self.assertEqual(choose_agent("how to analyze wavefunction", [], None), "wavefunction")
         self.assertIn("~/legacy-GPView", joined)
         talking = render_frame(
             width=80,
