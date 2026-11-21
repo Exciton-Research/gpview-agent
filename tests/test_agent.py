@@ -800,6 +800,32 @@ class AgentTests(unittest.TestCase):
         )
         self.assertEqual(mention["turn"]["text"], "create a log")
         self.assertEqual(mention["turn"]["thread"], "1.2")
+        import os
+        from unittest.mock import patch
+
+        from gpview_agent.gateway import save_slack, slack_allowed, status_text
+
+        with tempfile.TemporaryDirectory() as tmp:
+            config = Path(tmp) / "config.json"
+            env = {
+                "GPVIEW_CONFIG": str(config),
+                "GPVIEW_SLACK_BOT_TOKEN": "",
+                "GPVIEW_SLACK_APP_TOKEN": "",
+                "GPVIEW_SLACK_ALLOWED_USERS": "",
+                "GPVIEW_GATEWAY_TOKEN": "",
+            }
+            with patch.dict(os.environ, env):
+                save_slack("xoxb-secret-token", "xapp-secret-token", ["U01ABC"])
+                text = status_text()
+            self.assertNotIn("xoxb-secret-token", text)
+            self.assertNotIn("xapp-secret-token", text)
+            self.assertIn("1 member allowed", text)
+            stored = config.read_text()
+            self.assertIn("xoxb-secret-token", stored)
+            self.assertEqual(config.stat().st_mode & 0o777, 0o600)
+        self.assertFalse(slack_allowed("U01ABC", []))
+        self.assertTrue(slack_allowed("U01ABC", ["U01ABC"]))
+        self.assertFalse(slack_allowed("U99", ["U01ABC"]))
         server = serve_inbox(lambda chat, text: f"{chat}:{text}", "secret", "127.0.0.1", 0)
         threading.Thread(target=server.serve_forever, daemon=True).start()
         port = server.server_address[1]

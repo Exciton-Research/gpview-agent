@@ -13,6 +13,7 @@ COMMANDS = (
     ("/act", "run the analysis with tools"),
     ("/fix", "repair the last failed step"),
     ("/key", "add the API key for this model"),
+    ("/gateway", "show Slack and the inbox gateway"),
     ("/skills", "show the steps each agent follows"),
     ("/clear", "start a new conversation"),
     ("/quit", "leave"),

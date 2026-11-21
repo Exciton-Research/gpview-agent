@@ -6,6 +6,7 @@ import base64
 import hmac
 import json
 import os
+import queue
 import re
 import secrets
 import socket
@@ -40,6 +41,13 @@ Other tools POST to the local inbox:
   {"text": "create an h2o optimization", "chat": "telegram"}
 
 The gateway token is created once and stored in the GPView config file.
+
+  gpview gateway setup     save Slack tokens and the member allowlist
+  gpview gateway status    show what is configured, without secrets
+  gpview gateway           run in the foreground
+
+Inside the chat, /gateway shows the same status.
+Slack denies everyone until a member ID is saved. That is the Hermes default.
 """
 
 
@@ -100,12 +108,19 @@ def parse_slack_socket(message: dict) -> dict:
     text = _MENTION.sub(" ", str(event.get("text") or ""))
     text = " ".join(text.split())
     channel = str(event.get("channel") or "")
-    if not text or not channel:
+    user = str(event.get("user") or "")
+    if not text or not channel or not user:
         return action
     thread = event.get("thread_ts")
     if kind == "app_mention" and not thread:
         thread = event.get("ts")
-    action["turn"] = {"chat": f"slack:{channel}", "channel": channel, "thread": thread, "text": text}
+    action["turn"] = {
+        "chat": f"slack:{channel}",
+        "channel": channel,
+        "user": user,
+        "thread": thread,
+        "text": text,
+    }
     return action
 
 
@@ -119,6 +134,17 @@ def slack_post_body(channel: str, text: str, thread: str | None) -> dict:
     return body
 
 
+def _allowed_users(slack: dict) -> list[str]:
+    raw = os.environ.get("GPVIEW_SLACK_ALLOWED_USERS")
+    if not raw:
+        raw = slack.get("allowed_users") or ""
+    if isinstance(raw, list):
+        parts = [str(item) for item in raw]
+    else:
+        parts = str(raw).split(",")
+    return [part.strip() for part in parts if part.strip()]
+
+
 def gateway_settings() -> dict:
     file_values = _read_config()
     slack = file_values.get("slack") if isinstance(file_values.get("slack"), dict) else {}
@@ -128,8 +154,101 @@ def gateway_settings() -> dict:
         "bot_token": os.environ.get("GPVIEW_SLACK_BOT_TOKEN") or str(slack.get("bot_token") or ""),
         "app_token": os.environ.get("GPVIEW_SLACK_APP_TOKEN") or str(slack.get("app_token") or ""),
         "token": os.environ.get("GPVIEW_GATEWAY_TOKEN") or str(gate.get("token") or ""),
+        "allowed": _allowed_users(slack),
         "port": int(port),
     }
+
+
+def slack_allowed(user_id: str, allowed: list[str]) -> bool:
+    """Hermes denies Slack messages when the allowlist is empty."""
+    user = user_id.strip()
+    if not user or not allowed:
+        return False
+    return "*" in allowed or user in allowed
+
+
+def _write_config(data: dict) -> None:
+    path = config_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data, indent=2) + "\n")
+    path.chmod(0o600)
+
+
+def save_slack(bot_token: str, app_token: str, allowed: list[str]) -> None:
+    """Store Slack credentials. Tokens stay in the config file and are not printed."""
+    bot = bot_token.strip()
+    app = app_token.strip()
+    if not bot.startswith("xoxb-") or not app.startswith("xapp-"):
+        raise ValueError("The bot token must start with xoxb- and the app token with xapp-.")
+    data = _read_config()
+    block = data.get("slack") if isinstance(data.get("slack"), dict) else {}
+    block["bot_token"] = bot
+    block["app_token"] = app
+    block["allowed_users"] = allowed
+    data["slack"] = block
+    _write_config(data)
+
+
+def gateway_pid_path():
+    return config_path().parent / "gateway.pid"
+
+
+def running_pid() -> int | None:
+    path = gateway_pid_path()
+    if not path.is_file():
+        return None
+    try:
+        pid = int(path.read_text().strip())
+    except ValueError:
+        return None
+    try:
+        os.kill(pid, 0)
+    except OSError:
+        return None
+    return pid
+
+
+def status_text() -> str:
+    """What is configured. This never includes a token."""
+    cfg = gateway_settings()
+    try:
+        ready = load_settings().ready
+    except ValueError:
+        ready = False
+    pid = running_pid()
+    lines = [
+        "GPView gateway",
+        f"model: {'ready' if ready else 'choose /model and save a key'}",
+        f"process: running ({pid})" if pid else "process: stopped. Start it with gpview gateway",
+        f"inbox: http://127.0.0.1:{cfg['port']}/v1/message",
+        "inbox token: saved" if cfg["token"] else "inbox token: created the first time the gateway runs",
+    ]
+    if cfg["bot_token"] and cfg["app_token"]:
+        count = len(cfg["allowed"])
+        if "*" in cfg["allowed"]:
+            who = "open to every Slack member"
+        elif count:
+            who = f"{count} member{'s' if count != 1 else ''} allowed"
+        else:
+            who = "allowlist empty, so Slack messages are denied"
+        lines.append(f"slack: configured, {who}")
+    else:
+        lines.append("slack: not configured. Run gpview gateway setup")
+    lines.append("Direct messages and @mentions are answered. Other tools POST to the inbox.")
+    return "\n".join(lines)
+
+
+_SETUP_STEPS = """\
+Slack, the same shape as Hermes gateway setup:
+
+1. Open https://api.slack.com/apps and create an app from the manifest written beside the config.
+2. Turn on Socket Mode and create an app-level token with the connections:write scope. It starts with xapp-.
+3. Install the app to the workspace. Copy the Bot User OAuth Token. It starts with xoxb-.
+4. Subscribe to the bot events message.im and app_mention.
+5. In Slack, open your profile, then the menu, then Copy member ID.
+
+An empty allowlist denies every Slack message. The inbox is separate and uses its own token.
+"""
 
 
 def ensure_gateway_token(current: str) -> tuple[str, bool]:
@@ -137,14 +256,11 @@ def ensure_gateway_token(current: str) -> tuple[str, bool]:
     if current:
         return current, False
     token = secrets.token_urlsafe(24)
-    path = config_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
     data = _read_config()
     block = data.get("gateway") if isinstance(data.get("gateway"), dict) else {}
     block["token"] = token
     data["gateway"] = block
-    path.write_text(json.dumps(data, indent=2) + "\n")
-    path.chmod(0o600)
+    _write_config(data)
     return token, True
 
 
@@ -291,8 +407,25 @@ def connect_websocket(url: str, timeout: int = 30):
     return sock, read
 
 
-def run_slack(app_token: str, bot_token: str, answer, pause=None) -> None:
-    """Listen on Slack Socket Mode and send each reply back to the same channel."""
+def run_slack(app_token: str, bot_token: str, answer, allowed: list[str], pause=None) -> None:
+    """Listen on Slack Socket Mode. The socket stays free while a reply is computed."""
+    turns: queue.Queue = queue.Queue()
+
+    def worker() -> None:
+        while True:
+            turn = turns.get()
+            if turn is None:
+                return
+            try:
+                if not slack_allowed(turn.get("user", ""), allowed):
+                    text = "This Slack account is not allowed. Add the member ID with gpview gateway setup."
+                else:
+                    text = answer(turn["chat"], turn["text"])
+                post_slack(bot_token, slack_post_body(turn["channel"], text, turn.get("thread")))
+            except (OSError, RuntimeError, urllib.error.URLError, ValueError):
+                continue
+
+    threading.Thread(target=worker, name="gpview-slack", daemon=True).start()
     while True:
         url = open_slack_socket(app_token)
         sock, read = connect_websocket(url)
@@ -311,11 +444,8 @@ def run_slack(app_token: str, bot_token: str, answer, pause=None) -> None:
                     sock.sendall(encode_frame(json.dumps(action["ack"])))
                 if action["reconnect"]:
                     break
-                turn = action["turn"]
-                if not turn:
-                    continue
-                reply = answer(turn["chat"], turn["text"])
-                post_slack(bot_token, slack_post_body(turn["channel"], reply, turn.get("thread")))
+                if action["turn"]:
+                    turns.put(action["turn"])
         except (ConnectionError, json.JSONDecodeError, TimeoutError):
             pass
         finally:
@@ -335,11 +465,91 @@ def _pong(payload: bytes) -> bytes:
     return bytes(header) + masked
 
 
+def write_manifest() -> str:
+    """A Slack app manifest with the scopes and events this gateway uses. It contains no tokens."""
+    manifest = {
+        "display_information": {"name": "GPView", "description": "Wave function analysis and visualization."},
+        "features": {"bot_user": {"display_name": "GPView", "always_online": True}},
+        "oauth_config": {
+            "scopes": {
+                "bot": [
+                    "chat:write",
+                    "app_mentions:read",
+                    "channels:history",
+                    "groups:history",
+                    "im:history",
+                    "im:read",
+                    "im:write",
+                    "users:read",
+                ]
+            }
+        },
+        "settings": {
+            "event_subscriptions": {"bot_events": ["message.im", "app_mention"]},
+            "socket_mode_enabled": True,
+            "org_deploy_enabled": False,
+            "token_rotation_enabled": False,
+        },
+    }
+    path = config_path().parent / "slack-manifest.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(manifest, indent=2) + "\n")
+    path.chmod(0o600)
+    return str(path)
+
+
+def setup_slack(read_secret, read_line) -> int:
+    """Ask for the two Slack tokens and the member allowlist, then store them."""
+    if not sys.stdin.isatty():
+        print("Run gpview gateway setup from a terminal.", file=sys.stderr)
+        return 1
+    print(_SETUP_STEPS)
+    print(f"Manifest: {write_manifest()}")
+    bot = read_secret("Slack bot token (xoxb-): ")
+    app = read_secret("Slack app token (xapp-): ")
+    allowed = [part.strip() for part in read_line("Allowed member IDs, comma-separated: ").split(",") if part.strip()]
+    try:
+        save_slack(bot, app, allowed)
+    except ValueError as exc:
+        print(f"gpview: {exc}", file=sys.stderr)
+        return 2
+    print("Slack settings saved.")
+    if not allowed:
+        print("The allowlist is empty, so Slack messages stay denied until you add a member ID.")
+    print(status_text())
+    return 0
+
+
+def _mark_running() -> None:
+    gateway_pid_path().write_text(f"{os.getpid()}\n")
+    gateway_pid_path().chmod(0o600)
+
+
+def _mark_stopped() -> None:
+    path = gateway_pid_path()
+    try:
+        if path.is_file() and int(path.read_text().strip()) == os.getpid():
+            path.unlink()
+    except (OSError, ValueError):
+        return
+
+
 def main(argv: list[str] | None = None) -> int:
     args = list(argv or [])
-    if "-h" in args or "--help" in args:
+    command = args[0] if args else "run"
+    if command in {"-h", "--help", "help"}:
         print(HELP, end="")
         return 0
+    if command == "status":
+        print(status_text())
+        return 0
+    if command == "setup":
+        import getpass
+
+        return setup_slack(getpass.getpass, input)
+    if command not in {"run", "gateway"}:
+        print(HELP, end="", file=sys.stderr)
+        return 2
     try:
         settings = load_settings()
     except ValueError as exc:
@@ -369,22 +579,22 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     threading.Thread(target=server.serve_forever, name="gpview-inbox", daemon=True).start()
     host, port = server.server_address
-    print(f"Inbox http://{host}:{port}/v1/message")
+    _mark_running()
+    print(status_text())
+    print(f"Listening at http://{host}:{port}/v1/message")
     if created:
         print("A gateway token was saved for other tools. Send it as Authorization: Bearer.")
         print(token)
-    if cfg["bot_token"] and cfg["app_token"]:
-        print("Slack is on. Direct messages and mentions come here.")
-        try:
-            run_slack(cfg["app_token"], cfg["bot_token"], answer)
-        except KeyboardInterrupt:
-            return 0
-        except (OSError, RuntimeError, urllib.error.URLError, ValueError) as exc:
-            print(f"gpview: slack stopped: {exc}", file=sys.stderr)
-            return 1
-    print("Slack is off until GPVIEW_SLACK_BOT_TOKEN and GPVIEW_SLACK_APP_TOKEN are set.")
     try:
-        threading.Event().wait()
+        if cfg["bot_token"] and cfg["app_token"]:
+            run_slack(cfg["app_token"], cfg["bot_token"], answer, cfg["allowed"])
+        else:
+            threading.Event().wait()
     except KeyboardInterrupt:
         return 0
+    except (OSError, RuntimeError, urllib.error.URLError, ValueError) as exc:
+        print(f"gpview: slack stopped: {exc}", file=sys.stderr)
+        return 1
+    finally:
+        _mark_stopped()
     return 0

@@ -48,9 +48,9 @@ Choose GPT or Claude and add your own key:
 
 Talk to the same agent from Slack or another tool:
 
+  gpview gateway setup
+  gpview gateway status
   gpview gateway
-  export GPVIEW_SLACK_BOT_TOKEN=xoxb-...
-  export GPVIEW_SLACK_APP_TOKEN=xapp-...
 
 Without a key, one-shot requests fall back to keyword routing.
 
@@ -399,6 +399,7 @@ def _shortcuts() -> str:
             "  /fix         repair a failed step",
             "  /model       choose the model",
             "  /effort      low, medium, or high",
+            "  /gateway     Slack and the inbox. Setup is gpview gateway setup.",
             "  pgup pgdn    scroll the conversation. Up and down do the same when the line is empty.",
             "  drag         select text in the chat and copy it with the terminal.",
             "",
@@ -455,6 +456,11 @@ def session() -> int:
                 continue
             if command == "/agents":
                 say("\n".join(f"{name}: {spec['purpose']}" for name, spec in SPECIALISTS.items()))
+                continue
+            if command == "/gateway" or command.startswith("/gateway "):
+                from gpview_agent.gateway import status_text
+
+                say(status_text())
                 continue
             if command == "/clear":
                 messages[:] = [{"role": "system", "content": system_prompt()}]
