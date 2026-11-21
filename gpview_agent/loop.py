@@ -8,6 +8,7 @@ from gpview_agent.registry import registry
 from gpview_agent.router import SPECIALISTS, route
 from gpview_agent.skills_loader import load_skills, steps_of
 
+import gpview_agent.tools.computer  # noqa: F401
 import gpview_agent.tools.cubes  # noqa: F401
 import gpview_agent.tools.series  # noqa: F401
 import gpview_agent.tools.structure  # noqa: F401
@@ -74,6 +75,17 @@ def plan(message: str, paths: list[str], options: dict) -> list[tuple[str, dict]
         if not second:
             raise ValueError("reduced density gradient requires a gradient cube and a density cube")
         calls.append(("cube_rdg", {"gradient": first, "density": second, "output": output or _default_output(first, "-rdg")}))
+    elif skill == "cube-preview":
+        calls.append(
+            (
+                "cube_slice",
+                {
+                    "path": first,
+                    "output": output or str(Path(first).with_suffix("")) + "-slice.svg",
+                    "plane": "xz" if "xz" in text else "yz" if "yz" in text else "xy",
+                },
+            )
+        )
     elif skill in ("cube-single", "cube-pair"):
         calls.append(("cube_info", {"path": first}))
         if second:

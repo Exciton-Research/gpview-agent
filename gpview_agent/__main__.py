@@ -2,12 +2,22 @@
 
 from __future__ import annotations
 
+import getpass
 import json
 import shlex
 import sys
 from pathlib import Path
 
-from gpview_agent.chat import ModelError, converse, load_settings, openai_complete, setup_hint, system_prompt, user_message
+from gpview_agent.chat import (
+    ModelError,
+    converse,
+    load_settings,
+    model_complete,
+    save_key,
+    setup_hint,
+    system_prompt,
+    user_message,
+)
 from gpview_agent.loop import render, run_request
 from gpview_agent.router import SPECIALISTS
 from gpview_agent.skills_loader import load_skills
@@ -23,9 +33,16 @@ With no arguments, start a chat. Otherwise run one request.
   gpview "square this cube" orbital.cub --output density.cub
   gpview "Mayer bond order" alpha.txt overlap.txt --blocks 2,2,5
 
-A connected model reads the request as natural language and calls the analysis tools.
-Set GPVIEW_API_KEY, GPVIEW_MODEL, and optionally GPVIEW_BASE_URL.
-Without a model, one-shot requests fall back to keyword routing.
+A connected model reads the request as natural language, calls the analysis
+tools, and uses bash on this Linux or Mac machine.
+Choose GPT or Claude and add your own key:
+
+  gpview --add-key gpt
+  gpview --add-key claude
+  export OPENAI_API_KEY=...
+  export ANTHROPIC_API_KEY=...
+
+Without a key, one-shot requests fall back to keyword routing.
 
 A token that names an existing file or directory is an input. The other
 words are the request. Quote the request when it contains spaces.
@@ -42,6 +59,8 @@ options:
   --nstates N --quality N --orbital N
   --skill NAME             force one skill
   --model NAME             model for this conversation
+  --provider gpt|claude    which API to call
+  --add-key gpt|claude     save your own API key on this computer
   --file PATH              extra input; repeat the flag to add more
   --json
   --list-skills
@@ -49,7 +68,8 @@ options:
   -h, --help
 
 session commands:
-  /skills  /agents  /model  /model NAME  /clear  /help  /quit
+  /provider gpt|claude  /key gpt|claude  /model NAME
+  /skills  /agents  /clear  /help  /quit
 """
 
 VALUE_FLAGS = {
@@ -68,6 +88,7 @@ VALUE_FLAGS = {
     "--orbital",
     "--skill",
     "--model",
+    "--provider",
     "--file",
 }
 INT_FLAGS = {"--atom1", "--atom2", "--record", "--nbasis", "--nstates", "--quality", "--orbital"}
@@ -88,7 +109,7 @@ def _show_tool(name: str, result: dict) -> None:
 def _run_chat(parsed: dict, settings, messages: list[dict]) -> int:
     messages.append({"role": "user", "content": user_message(parsed["message"], parsed["paths"], parsed["options"])})
     try:
-        outcome = converse(messages, openai_complete(settings), on_tool=_show_tool)
+        outcome = converse(messages, model_complete(settings), on_tool=_show_tool)
     except (OSError, ValueError, ModelError) as exc:
         print(f"gpview: {exc}", file=sys.stderr)
         return 1
@@ -189,7 +210,7 @@ def execute(parsed: dict) -> int:
         "orbital": options.get("orbital", 1),
         "blocks": options.get("blocks"),
     }
-    settings = load_settings(options.get("model"))
+    settings = load_settings(options.get("model"), options.get("provider"))
     if settings.ready:
         messages = [{"role": "system", "content": system_prompt()}]
         return _run_chat(parsed, settings, messages)
@@ -207,9 +228,8 @@ def execute(parsed: dict) -> int:
 
 def session() -> int:
     settings = load_settings()
-    print("GPView analysis chat")
     print(setup_hint(settings))
-    print("Describe the analysis in ordinary language. /skills  /agents  /model  /clear  /help  /quit")
+    print("Describe the analysis in ordinary language. /provider  /key  /model  /skills  /agents  /clear  /help  /quit")
     messages = [{"role": "system", "content": system_prompt()}]
     while True:
         try:
@@ -245,6 +265,33 @@ def session() -> int:
                 settings.model = chosen
             print(setup_hint(settings))
             continue
+        if command == "/provider" or command.startswith("/provider "):
+            chosen = command[len("/provider"):].strip()
+            if not chosen:
+                print(setup_hint(settings))
+                continue
+            try:
+                settings = load_settings(provider=chosen)
+            except ValueError as exc:
+                print(f"gpview: {exc}", file=sys.stderr)
+                continue
+            print(setup_hint(settings))
+            continue
+        if command == "/key" or command.startswith("/key "):
+            chosen = command[len("/key"):].strip() or settings.provider
+            secret = getpass.getpass(f"{chosen} API key: ")
+            if not secret.strip():
+                print("No key was saved.")
+                continue
+            try:
+                save_key(chosen, secret.strip())
+                settings = load_settings(provider=chosen)
+            except ValueError as exc:
+                print(f"gpview: {exc}", file=sys.stderr)
+                continue
+            print(f"Saved the {chosen} key on this computer.")
+            print(setup_hint(settings))
+            continue
         if not settings.ready:
             print(setup_hint(settings))
             continue
@@ -254,8 +301,28 @@ def session() -> int:
             print(f"gpview: {exc}", file=sys.stderr)
 
 
+def _add_key(args: list[str]) -> int:
+    provider = args[1] if len(args) > 1 else "gpt"
+    if not sys.stdin.isatty():
+        print("gpview: add a key from an interactive terminal", file=sys.stderr)
+        return 1
+    secret = getpass.getpass(f"{provider} API key: ")
+    if not secret.strip():
+        print("No key was saved.")
+        return 1
+    try:
+        save_key(provider, secret.strip())
+    except ValueError as exc:
+        print(f"gpview: {exc}", file=sys.stderr)
+        return 2
+    print(f"Saved the {provider} key on this computer.")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
+    if args and args[0] == "--add-key":
+        return _add_key(args)
     if not args:
         if sys.stdin.isatty():
             return session()

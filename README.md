@@ -1,6 +1,6 @@
 # GPView analysis agent
 
-This is a chat for the analyses in the GPView 1.2 manual. You describe a wavefunction, cube, spectrum, or structure job in ordinary language. A model reads that request, calls the analysis tools, and answers with the numbers those tools return.
+GPView is a terminal agent for wave function analysis and visualization. You describe a wavefunction, cube, spectrum, or structure job in ordinary language. You choose GPT or Claude and add your own API key. The model calls the analysis tools, draws a cube slice when you want to see one, and uses bash on this Linux or Mac machine the way Codex and Claude Code do.
 
 The tools cover structure, animation, cubes, spectra, wavefunctions, and density matrices. Each skill lists the steps the model should follow.
 
@@ -12,15 +12,18 @@ Install it once, from this directory:
 pip install -e .
 ```
 
-Then the `gpview` command is on your PATH. Connect any OpenAI-compatible model. A local server can omit the key.
+Then the `gpview` command is on your PATH. Add your own key. The program does not ship with one.
 
 ```sh
-export GPVIEW_API_KEY=...
+gpview --add-key gpt
+gpview --add-key claude
+export OPENAI_API_KEY=...
+export ANTHROPIC_API_KEY=...
+export GPVIEW_PROVIDER=gpt
 export GPVIEW_MODEL=gpt-4.1
-export GPVIEW_BASE_URL=https://api.openai.com/v1
 ```
 
-The same three values can be stored in `~/.config/gpview/config.json` as `api_key`, `model`, and `base_url`.
+Keys typed with `--add-key` or `/key` are stored in `~/.config/gpview/config.json` and are not printed back. `/provider gpt` or `/provider claude` switches the API. `/model NAME` changes the model. A local OpenAI-compatible server can set `GPVIEW_BASE_URL` and omit the key.
 
 With no arguments, `gpview` opens a chat. A quoted request runs once.
 
@@ -32,7 +35,7 @@ gpview "square this orbital cube" orbital.cube --output density.cube
 gpview "Mayer bond order" alpha.txt overlap.txt --blocks 2,2,5
 ```
 
-Inside the chat, talk the same way. A word that names a file is an input. `/skills`, `/agents`, `/model`, `/clear`, `/help`, and `/quit` are the session commands. Until a model is connected, a one-shot request falls back to keyword routing.
+Inside the chat, talk the same way. A word that names a file is an input. The model uses bash to look at this computer: the working directory persists, and there is no graphical desktop. `/provider`, `/key`, `/model`, `/skills`, `/agents`, `/clear`, `/help`, and `/quit` are the session commands. Until a key is connected, a one-shot request falls back to keyword routing.
 
 Python 3.9 or later is enough. The tools use the standard library. `python3 -m gpview_agent` is the same program.
 

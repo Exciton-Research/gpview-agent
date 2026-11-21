@@ -18,8 +18,32 @@ class ModelError(Exception):
     pass
 
 
+PROVIDERS = {
+    "gpt": {
+        "label": "GPT",
+        "base_url": "https://api.openai.com/v1",
+        "default_model": "gpt-4.1",
+        "env": ("GPVIEW_OPENAI_API_KEY", "OPENAI_API_KEY", "GPVIEW_API_KEY"),
+    },
+    "claude": {
+        "label": "Claude",
+        "base_url": "https://api.anthropic.com/v1",
+        "default_model": "claude-sonnet-4-5",
+        "env": ("GPVIEW_ANTHROPIC_API_KEY", "ANTHROPIC_API_KEY"),
+    },
+}
+
+
+def config_path() -> Path:
+    override = os.environ.get("GPVIEW_CONFIG")
+    if override:
+        return Path(override).expanduser()
+    return Path.home() / ".config" / "gpview" / "config.json"
+
+
 @dataclass
 class Settings:
+    provider: str = "gpt"
     api_key: str = ""
     base_url: str = "https://api.openai.com/v1"
     model: str = ""
@@ -28,32 +52,79 @@ class Settings:
     def ready(self) -> bool:
         if not self.model:
             return False
-        if self.api_key:
-            return True
-        return "api.openai.com" not in self.base_url
+        official = "api.openai.com" in self.base_url or "api.anthropic.com" in self.base_url
+        return bool(self.api_key) or not official
 
 
-def load_settings(model: str | None = None) -> Settings:
-    file_values: dict = {}
-    path = Path.home() / ".config" / "gpview" / "config.json"
-    if path.exists():
-        file_values = json.loads(path.read_text())
-    api_key = os.environ.get("GPVIEW_API_KEY") or os.environ.get("OPENAI_API_KEY") or file_values.get("api_key") or ""
-    base_url = os.environ.get("GPVIEW_BASE_URL") or file_values.get("base_url") or "https://api.openai.com/v1"
-    chosen = model or os.environ.get("GPVIEW_MODEL") or file_values.get("model") or ""
-    if not chosen and api_key and "api.openai.com" in base_url:
-        chosen = "gpt-4.1"
-    return Settings(api_key=str(api_key), base_url=str(base_url).rstrip("/"), model=str(chosen))
+def _first_env(names: tuple[str, ...]) -> str:
+    for name in names:
+        value = os.environ.get(name)
+        if value:
+            return value
+    return ""
+
+
+def _read_config() -> dict:
+    path = config_path()
+    if not path.is_file():
+        return {}
+    loaded = json.loads(path.read_text())
+    return loaded if isinstance(loaded, dict) else {}
+
+
+def load_settings(model: str | None = None, provider: str | None = None) -> Settings:
+    file_values = _read_config()
+    chosen = (provider or os.environ.get("GPVIEW_PROVIDER") or file_values.get("provider") or "gpt").lower()
+    if chosen not in PROVIDERS:
+        raise ValueError("provider must be gpt or claude")
+    spec = PROVIDERS[chosen]
+    block = file_values.get(chosen) if isinstance(file_values.get(chosen), dict) else {}
+    api_key = _first_env(spec["env"]) or str(block.get("api_key") or "")
+    if not api_key and chosen == "gpt":
+        api_key = str(file_values.get("api_key") or "")
+    base_url = (
+        os.environ.get("GPVIEW_BASE_URL")
+        or block.get("base_url")
+        or (file_values.get("base_url") if chosen == "gpt" else "")
+        or spec["base_url"]
+    )
+    chosen_model = model or os.environ.get("GPVIEW_MODEL") or block.get("model") or ""
+    if not chosen_model and chosen == "gpt":
+        chosen_model = str(file_values.get("model") or "")
+    if not chosen_model:
+        chosen_model = spec["default_model"]
+    return Settings(
+        provider=chosen,
+        api_key=str(api_key),
+        base_url=str(base_url).rstrip("/"),
+        model=str(chosen_model),
+    )
+
+
+def save_key(provider: str, api_key: str) -> None:
+    chosen = provider.lower()
+    if chosen not in PROVIDERS:
+        raise ValueError("provider must be gpt or claude")
+    path = config_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    data = _read_config()
+    block = data.get(chosen) if isinstance(data.get(chosen), dict) else {}
+    block["api_key"] = api_key
+    data[chosen] = block
+    data["provider"] = chosen
+    path.write_text(json.dumps(data, indent=2) + "\n")
+    path.chmod(0o600)
 
 
 def system_prompt() -> str:
     lines = [
-        "You are the GPView analysis agent in a chat.",
-        "People describe wavefunction and structure analysis in ordinary language. You decide which tool to call.",
-        "The tools compute the numbers. Do not invent charges, energies, densities, bond orders, or grid values.",
+        "You are GPView, a terminal agent for wave function analysis and visualization.",
+        "You run in a shell on Linux or macOS. Use the bash tool to look around and run programs, the way Codex and Claude Code do. The working directory persists between bash calls. There is no graphical desktop.",
+        "People describe the analysis in ordinary language. Call the GPView tools for charges, energies, densities, bond orders, spectra, and cubes. Do not invent those numbers.",
+        "To show a cube, call cube_slice. It writes an SVG heatmap of one plane.",
         "Use the file paths the person gives you. When they name an output file, pass it to the tool.",
         "Restricted open-shell wavefunctions are unsupported.",
-        "After the tools return, answer in plain language and include the numbers they reported.",
+        "After the tools return, answer in plain language and include the numbers and paths they reported.",
         "",
         "Skills:",
     ]
@@ -70,14 +141,14 @@ def user_message(text: str, paths: list[str], options: dict) -> str:
     kept = {
         key: value
         for key, value in options.items()
-        if value not in (None, "", []) and key not in {"help", "json", "list_skills", "list_agents", "model", "files"}
+        if value not in (None, "", []) and key not in {"help", "json", "list_skills", "list_agents", "model", "provider", "files"}
     }
     if kept:
         parts.append("Options:\n" + json.dumps(kept))
     return "\n\n".join(part for part in parts if part)
 
 
-def converse(messages: list[dict], complete, limit: int = 8, on_tool=None) -> dict:
+def converse(messages: list[dict], complete, limit: int = 12, on_tool=None) -> dict:
     """Run tool calls until the model answers. `complete(messages, tools)` returns one assistant message."""
     tools = registry.definitions()
     results = []
@@ -107,7 +178,7 @@ def converse(messages: list[dict], complete, limit: int = 8, on_tool=None) -> di
                     "content": json.dumps(result),
                 }
             )
-    raise ModelError("the model did not finish within 8 tool rounds")
+    raise ModelError(f"the model did not finish within {limit} tool rounds")
 
 
 def openai_complete(settings: Settings):
@@ -138,14 +209,146 @@ def openai_complete(settings: Settings):
     return complete
 
 
+def anthropic_messages(messages: list[dict]) -> tuple[str, list[dict]]:
+    system = ""
+    converted: list[dict] = []
+    for message in messages:
+        role = message.get("role")
+        if role == "system":
+            system = str(message.get("content") or "")
+            continue
+        if role == "tool":
+            block = {
+                "type": "tool_result",
+                "tool_use_id": message.get("tool_call_id", ""),
+                "content": message.get("content") or "",
+            }
+            if converted and converted[-1]["role"] == "user" and isinstance(converted[-1]["content"], list):
+                converted[-1]["content"].append(block)
+            else:
+                converted.append({"role": "user", "content": [block]})
+            continue
+        if role == "assistant" and message.get("tool_calls"):
+            content = []
+            if message.get("content"):
+                content.append({"type": "text", "text": message["content"]})
+            for call in message["tool_calls"]:
+                function = call.get("function") or {}
+                raw = function.get("arguments") or "{}"
+                payload = json.loads(raw) if isinstance(raw, str) else raw
+                content.append(
+                    {
+                        "type": "tool_use",
+                        "id": call.get("id", function.get("name", "tool")),
+                        "name": function.get("name", ""),
+                        "input": payload if isinstance(payload, dict) else {},
+                    }
+                )
+            converted.append({"role": "assistant", "content": content})
+            continue
+        converted.append({"role": "user" if role != "assistant" else "assistant", "content": message.get("content") or ""})
+    return system, converted
+
+
+def from_anthropic(body: dict) -> dict:
+    text: list[str] = []
+    calls = []
+    for block in body.get("content") or []:
+        if block.get("type") == "text" and block.get("text"):
+            text.append(block["text"])
+        elif block.get("type") == "tool_use":
+            calls.append(
+                {
+                    "id": block.get("id", block.get("name", "tool")),
+                    "type": "function",
+                    "function": {
+                        "name": block.get("name", ""),
+                        "arguments": json.dumps(block.get("input") or {}),
+                    },
+                }
+            )
+    message: dict = {"role": "assistant", "content": "\n".join(text) or None}
+    if calls:
+        message["tool_calls"] = calls
+    return message
+
+
+def _anthropic_tools(tools: list[dict]) -> list[dict]:
+    converted = []
+    for tool in tools:
+        function = tool["function"]
+        converted.append(
+            {
+                "name": function["name"],
+                "description": function["description"],
+                "input_schema": function["parameters"],
+            }
+        )
+    return converted
+
+
+def _post_json(url: str, payload: dict, headers: dict) -> dict:
+    request = urllib.request.Request(url, data=json.dumps(payload).encode(), headers=headers, method="POST")
+    try:
+        with urllib.request.urlopen(request, timeout=180) as response:
+            return json.loads(response.read().decode())
+    except urllib.error.HTTPError as exc:
+        detail = exc.read().decode(errors="replace")[:500]
+        raise ModelError(f"model request failed ({exc.code}): {detail}") from exc
+    except urllib.error.URLError as exc:
+        raise ModelError(f"could not reach the model: {exc.reason}") from exc
+
+
+def anthropic_complete(settings: Settings):
+    def complete(messages: list[dict], tools: list[dict]) -> dict:
+        system, converted = anthropic_messages(messages)
+        payload = {
+            "model": settings.model,
+            "max_tokens": 4096,
+            "system": system,
+            "messages": converted,
+            "tools": _anthropic_tools(tools),
+        }
+        body = _post_json(
+            settings.base_url + "/messages",
+            payload,
+            {
+                "Content-Type": "application/json",
+                "x-api-key": settings.api_key,
+                "anthropic-version": "2023-06-01",
+            },
+        )
+        if "content" not in body:
+            raise ModelError("the model response did not contain a message")
+        return from_anthropic(body)
+
+    return complete
+
+
+def model_complete(settings: Settings):
+    if settings.provider == "claude":
+        return anthropic_complete(settings)
+    return openai_complete(settings)
+
+
 def setup_hint(settings: Settings) -> str:
+    gpt_key = "key set" if load_settings(provider="gpt").api_key else "no key"
+    claude_key = "key set" if load_settings(provider="claude").api_key else "no key"
+    lines = [
+        "GPView — wave function analysis and visualization",
+        f"Provider: {settings.provider}   model: {settings.model or '(none)'}",
+        f"GPT {gpt_key}    Claude {claude_key}",
+        "The computer is bash on this Linux or Mac machine.",
+    ]
     if settings.ready:
-        return f"Model: {settings.model}  {settings.base_url}"
-    return (
-        "No model is connected, so this chat cannot interpret a wavefunction request.\n"
-        "Point gpview at any OpenAI-compatible model:\n"
-        "  export GPVIEW_API_KEY=...\n"
-        "  export GPVIEW_MODEL=gpt-4.1\n"
-        "  export GPVIEW_BASE_URL=https://api.openai.com/v1\n"
-        "A local server can omit the key. The same values can live in ~/.config/gpview/config.json."
+        return "\n".join(lines)
+    lines.extend(
+        [
+            "Add your own key. gpview does not ship with one.",
+            "  gpview --add-key gpt",
+            "  gpview --add-key claude",
+            "Or export OPENAI_API_KEY or ANTHROPIC_API_KEY.",
+            "Then /provider gpt or /provider claude, and /model NAME to change the model.",
+        ]
     )
+    return "\n".join(lines)

@@ -19,8 +19,8 @@ SPECIALISTS = {
     },
     "cube": {
         "title": "Cube agent",
-        "purpose": "Inspect, transform, and combine scalar Gaussian cubes.",
-        "skills": ["cube-single", "cube-pair", "cube-arithmetic", "cube-rdg"],
+        "purpose": "Inspect, transform, combine, and draw scalar Gaussian cubes.",
+        "skills": ["cube-single", "cube-pair", "cube-arithmetic", "cube-rdg", "cube-preview"],
     },
     "spectra": {
         "title": "Spectra agent",
@@ -61,6 +61,8 @@ def route(message: str, paths: list[str]) -> tuple[str, str]:
     if any(word in text for word in ("dos", "spectrum", "oscillator", "lorentzian", "broaden")):
         return "spectra", "dos-spectrum"
     if any(kind == "cube" for kind in kinds) or "cube" in text:
+        if any(word in text for word in ("visualiz", "preview", "slice", "heatmap", "see the cube", "show the cube")):
+            return "cube", "cube-preview"
         if "rdg" in text or "reduced density" in text:
             return "cube", "cube-rdg"
         if any(word in text for word in ("square", "scale", "add", "subtract", "bohr", "angstrom", "difference")):

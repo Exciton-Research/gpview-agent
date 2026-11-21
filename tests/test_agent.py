@@ -281,11 +281,86 @@ class AgentTests(unittest.TestCase):
             outcome = converse([{"role": "user", "content": "what kind of file is this?"}], complete)
         self.assertEqual(outcome["reply"], "This is a text file.")
         self.assertEqual(outcome["results"][0]["result"]["kind"], "text")
-        with patch.dict(os.environ, {"GPVIEW_API_KEY": "secret", "GPVIEW_MODEL": "demo", "GPVIEW_BASE_URL": "http://localhost:9/v1"}):
+        with patch.dict(
+            os.environ,
+            {
+                "GPVIEW_API_KEY": "secret",
+                "GPVIEW_MODEL": "demo",
+                "GPVIEW_BASE_URL": "http://localhost:9/v1",
+                "GPVIEW_PROVIDER": "gpt",
+                "GPVIEW_CONFIG": str(path.with_name("missing.json")),
+            },
+        ):
             settings = load_settings("other-model")
         self.assertTrue(settings.ready)
         self.assertEqual(settings.model, "other-model")
+        self.assertEqual(settings.provider, "gpt")
         self.assertNotIn("secret", settings.base_url)
+
+    def test_bash_keeps_the_working_directory(self):
+        from gpview_agent.tools.computer import bash
+
+        with tempfile.TemporaryDirectory() as tmp:
+            first = bash({"command": "pwd", "cwd": tmp})
+            self.assertEqual(first["code"], 0)
+            self.assertIn(str(Path(tmp).resolve()), first["output"])
+            moved = bash({"command": "mkdir -p nested && cd nested && pwd"})
+            self.assertEqual(moved["code"], 0)
+            self.assertTrue(moved["cwd"].endswith("nested"))
+            stayed = bash({"command": "pwd"})
+            self.assertEqual(stayed["cwd"], moved["cwd"])
+
+    def test_cube_slice_writes_an_svg(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cube = Path(tmp) / "orbital.cube"
+            write_cube(cube, [-1.0, 2.0])
+            report = run_request("visualize this cube", [str(cube)], {})
+            self.assertEqual(report["skill"], "cube-preview")
+            svg = Path(report["results"][0]["result"]["output"])
+            self.assertTrue(svg.is_file())
+            self.assertIn("<svg", svg.read_text())
+
+    def test_claude_tool_result_and_saved_key(self):
+        import os
+        from unittest.mock import patch
+
+        from gpview_agent.chat import anthropic_messages, load_settings, save_key
+
+        messages = [
+            {"role": "system", "content": "sys"},
+            {"role": "user", "content": "hi"},
+            {
+                "role": "assistant",
+                "content": None,
+                "tool_calls": [
+                    {"id": "1", "function": {"name": "bash", "arguments": "{\"command\": \"pwd\"}"}}
+                ],
+            },
+            {"role": "tool", "tool_call_id": "1", "content": "{\"code\": 0}"},
+        ]
+        system, converted = anthropic_messages(messages)
+        self.assertEqual(system, "sys")
+        self.assertEqual(converted[-1]["content"][0]["type"], "tool_result")
+        with tempfile.TemporaryDirectory() as tmp:
+            config = Path(tmp) / "config.json"
+            env = {
+                "GPVIEW_CONFIG": str(config),
+                "GPVIEW_PROVIDER": "claude",
+                "GPVIEW_MODEL": "",
+                "GPVIEW_BASE_URL": "",
+                "GPVIEW_API_KEY": "",
+                "OPENAI_API_KEY": "",
+                "ANTHROPIC_API_KEY": "",
+            }
+            with patch.dict(os.environ, env):
+                save_key("claude", "sk-test")
+                settings = load_settings()
+            self.assertEqual(settings.provider, "claude")
+            self.assertEqual(settings.model, "claude-sonnet-4-5")
+            self.assertTrue(settings.ready)
+            stored = config.read_text()
+            self.assertIn("sk-test", stored)
+            self.assertEqual(config.stat().st_mode & 0o777, 0o600)
 
 
 def _write_fchk(path: Path, nbasis: int, contraction: float = 1.0, ci=(1.0,), scf=(0.0,)) -> None:
