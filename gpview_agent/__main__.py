@@ -183,7 +183,8 @@ def _run_chat(parsed: dict, settings, messages: list[dict], write=print, intent:
         text += (
             "\nCall the tools and report the numbers they return. "
             "If they asked for a file, write it with bash in experiments/ or logs/ and confirm that path. "
-            "Do not tell them to paste or save it."
+            "If they asked for a Gaussian job, run it and write logs/<name>.log, including the error when Gaussian is missing. "
+            "Do not tell them to paste or save it, and do not tell them to run it themselves."
         )
     messages.append({"role": "user", "content": text})
 
