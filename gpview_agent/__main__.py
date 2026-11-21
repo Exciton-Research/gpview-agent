@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import json
 import shlex
 import sys
 from pathlib import Path
 
+from gpview_agent.chat import ModelError, converse, load_settings, openai_complete, setup_hint, system_prompt, user_message
 from gpview_agent.loop import render, run_request
 from gpview_agent.router import SPECIALISTS
 from gpview_agent.skills_loader import load_skills
@@ -14,11 +16,16 @@ HELP = """\
 usage: gpview [request] [files...] [options]
        gpview
 
-With no arguments, start a session. Otherwise run one request.
+With no arguments, start a chat. Otherwise run one request.
 
   gpview
+  gpview "what is the charge and basis size in this fchk" molecule.fchk
   gpview "square this cube" orbital.cub --output density.cub
   gpview "Mayer bond order" alpha.txt overlap.txt --blocks 2,2,5
+
+A connected model reads the request as natural language and calls the analysis tools.
+Set GPVIEW_API_KEY, GPVIEW_MODEL, and optionally GPVIEW_BASE_URL.
+Without a model, one-shot requests fall back to keyword routing.
 
 A token that names an existing file or directory is an input. The other
 words are the request. Quote the request when it contains spaces.
@@ -34,6 +41,7 @@ options:
   --record N --nbasis N    one rwfdump record
   --nstates N --quality N --orbital N
   --skill NAME             force one skill
+  --model NAME             model for this conversation
   --file PATH              extra input; repeat the flag to add more
   --json
   --list-skills
@@ -41,7 +49,7 @@ options:
   -h, --help
 
 session commands:
-  /skills  /agents  /help  /quit
+  /skills  /agents  /model  /model NAME  /clear  /help  /quit
 """
 
 VALUE_FLAGS = {
@@ -59,14 +67,37 @@ VALUE_FLAGS = {
     "--quality",
     "--orbital",
     "--skill",
+    "--model",
     "--file",
 }
 INT_FLAGS = {"--atom1", "--atom2", "--record", "--nbasis", "--nstates", "--quality", "--orbital"}
 FLOAT_FLAGS = {"--factor", "--sigma"}
-BANNER = """\
-GPView analysis agent
-Type a request and the input files. /skills  /agents  /help  /quit
-"""
+def _show_tool(name: str, result: dict) -> None:
+    status = "ok" if result.get("ok") else "error"
+    print(f"  {name}: {status}")
+    for key, value in result.items():
+        if key == "ok":
+            continue
+        text = value if isinstance(value, (str, int, float)) else json.dumps(value)
+        text = str(text)
+        if len(text) > 500:
+            text = text[:500] + "..."
+        print(f"    {key}: {text}")
+
+
+def _run_chat(parsed: dict, settings, messages: list[dict]) -> int:
+    messages.append({"role": "user", "content": user_message(parsed["message"], parsed["paths"], parsed["options"])})
+    try:
+        outcome = converse(messages, openai_complete(settings), on_tool=_show_tool)
+    except (OSError, ValueError, ModelError) as exc:
+        print(f"gpview: {exc}", file=sys.stderr)
+        return 1
+    if parsed["options"].get("json"):
+        print(json.dumps({"model": settings.model, **outcome}, indent=2))
+    else:
+        if outcome["reply"]:
+            print(outcome["reply"])
+    return 0
 
 
 def parse_request(line: str) -> dict:
@@ -158,14 +189,16 @@ def execute(parsed: dict) -> int:
         "orbital": options.get("orbital", 1),
         "blocks": options.get("blocks"),
     }
+    settings = load_settings(options.get("model"))
+    if settings.ready:
+        messages = [{"role": "system", "content": system_prompt()}]
+        return _run_chat(parsed, settings, messages)
     try:
         report = run_request(parsed["message"], parsed["paths"], tool_options)
     except (OSError, ValueError) as exc:
         print(f"gpview: {exc}", file=sys.stderr)
         return 1
     if options.get("json"):
-        import json
-
         print(json.dumps(report, indent=2))
     else:
         print(render(report), end="")
@@ -173,10 +206,15 @@ def execute(parsed: dict) -> int:
 
 
 def session() -> int:
-    print(BANNER, end="")
+    settings = load_settings()
+    print("GPView analysis chat")
+    print(setup_hint(settings))
+    print("Describe the analysis in ordinary language. /skills  /agents  /model  /clear  /help  /quit")
+    messages = [{"role": "system", "content": system_prompt()}]
     while True:
         try:
-            line = input("gpview> ")
+            label = settings.model if settings.ready else "no model"
+            line = input(f"gpview ({label})> ")
         except EOFError:
             print()
             return 0
@@ -197,8 +235,21 @@ def session() -> int:
         if command == "/agents":
             _print_agents()
             continue
+        if command == "/clear":
+            messages[:] = [{"role": "system", "content": system_prompt()}]
+            print("Started a new conversation.")
+            continue
+        if command == "/model" or command.startswith("/model "):
+            chosen = command[6:].strip()
+            if chosen:
+                settings.model = chosen
+            print(setup_hint(settings))
+            continue
+        if not settings.ready:
+            print(setup_hint(settings))
+            continue
         try:
-            execute(parse_request(command))
+            _run_chat(parse_request(command), settings, messages)
         except (OSError, ValueError) as exc:
             print(f"gpview: {exc}", file=sys.stderr)
 

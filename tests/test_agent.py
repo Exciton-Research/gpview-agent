@@ -247,6 +247,46 @@ class AgentTests(unittest.TestCase):
         self.assertIn("wfx-grids", buffer.getvalue())
         self.assertIn("fchk-wavefunction", buffer.getvalue())
 
+    def test_chat_uses_a_model_to_call_a_tool(self):
+        import json
+        import os
+        from unittest.mock import patch
+
+        from gpview_agent.chat import converse, load_settings
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "note.txt"
+            path.write_text("hello")
+
+            def complete(messages, tools):
+                if not any(item["role"] == "tool" for item in messages):
+                    names = {tool["function"]["name"] for tool in tools}
+                    self.assertIn("classify_file", names)
+                    return {
+                        "role": "assistant",
+                        "content": None,
+                        "tool_calls": [
+                            {
+                                "id": "call-1",
+                                "type": "function",
+                                "function": {
+                                    "name": "classify_file",
+                                    "arguments": json.dumps({"path": str(path)}),
+                                },
+                            }
+                        ],
+                    }
+                return {"role": "assistant", "content": "This is a text file."}
+
+            outcome = converse([{"role": "user", "content": "what kind of file is this?"}], complete)
+        self.assertEqual(outcome["reply"], "This is a text file.")
+        self.assertEqual(outcome["results"][0]["result"]["kind"], "text")
+        with patch.dict(os.environ, {"GPVIEW_API_KEY": "secret", "GPVIEW_MODEL": "demo", "GPVIEW_BASE_URL": "http://localhost:9/v1"}):
+            settings = load_settings("other-model")
+        self.assertTrue(settings.ready)
+        self.assertEqual(settings.model, "other-model")
+        self.assertNotIn("secret", settings.base_url)
+
 
 def _write_fchk(path: Path, nbasis: int, contraction: float = 1.0, ci=(1.0,), scf=(0.0,)) -> None:
     coordinates = "0.0 0.0 0.0"

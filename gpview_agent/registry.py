@@ -50,6 +50,19 @@ class Registry:
             items = [item for item in items if item["specialist"] == specialist]
         return sorted(item["name"] for item in items)
 
+    def definitions(self) -> list[dict[str, Any]]:
+        return [
+            {
+                "type": "function",
+                "function": {
+                    "name": item["name"],
+                    "description": item["description"],
+                    "parameters": item["parameters"],
+                },
+            }
+            for item in self._tools.values()
+        ]
+
     def schema(self, name: str) -> dict[str, Any]:
         item = self._tools[name]
         return {

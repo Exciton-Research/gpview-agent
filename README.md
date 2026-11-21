@@ -1,8 +1,8 @@
 # GPView analysis agent
 
-This is a local agent for the analyses in the GPView 1.2 manual. An orchestrator reads the request, delegates it to one specialist, loads that specialist's skill, and runs the data-transform tools.
+This is a chat for the analyses in the GPView 1.2 manual. You describe a wavefunction, cube, spectrum, or structure job in ordinary language. A model reads that request, calls the analysis tools, and answers with the numbers those tools return.
 
-The specialists are structure, animation, cube, spectra, wavefunction, and density. Each skill lists the steps, the pitfalls, and how to check the result. The skills follow the Hermes skill layout so they can be copied into a Hermes skills directory later.
+The tools cover structure, animation, cubes, spectra, wavefunctions, and density matrices. Each skill lists the steps the model should follow.
 
 ## Run
 
@@ -12,20 +12,27 @@ Install it once, from this directory:
 pip install -e .
 ```
 
-Then the `gpview` command is on your PATH. With no arguments it opens a session. A quoted request runs once and exits.
+Then the `gpview` command is on your PATH. Connect any OpenAI-compatible model. A local server can omit the key.
+
+```sh
+export GPVIEW_API_KEY=...
+export GPVIEW_MODEL=gpt-4.1
+export GPVIEW_BASE_URL=https://api.openai.com/v1
+```
+
+The same three values can be stored in `~/.config/gpview/config.json` as `api_key`, `model`, and `base_url`.
+
+With no arguments, `gpview` opens a chat. A quoted request runs once.
 
 ```sh
 gpview
-gpview --list-skills
+gpview "what is the charge and basis size" molecule.fchk
+gpview "build the alpha density cube" job.wfx
 gpview "square this orbital cube" orbital.cube --output density.cube
-gpview "reduced density gradient" gradient.cube density.cube --output rdg.cube
-gpview "broaden the DOS" energies.txt --sigma 0.2 --output dos.txt
-gpview "bond length" trajectory.xyz --atom1 1 --atom2 2
 gpview "Mayer bond order" alpha.txt overlap.txt --blocks 2,2,5
-gpview "charge transfer numbers" tdm.txt --blocks 2,2,5
 ```
 
-Inside the session, the same words work without the `gpview` prefix. `/skills`, `/agents`, `/help`, and `/quit` are the session commands. A word that names a file or directory is an input. The remaining words are the request.
+Inside the chat, talk the same way. A word that names a file is an input. `/skills`, `/agents`, `/model`, `/clear`, `/help`, and `/quit` are the session commands. Until a model is connected, a one-shot request falls back to keyword routing.
 
 Python 3.9 or later is enough. The tools use the standard library. `python3 -m gpview_agent` is the same program.
 
