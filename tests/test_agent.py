@@ -422,7 +422,10 @@ class AgentTests(unittest.TestCase):
         )
         self.assertIn("/model", "\n".join(menu))
         self.assertIn("choose the model", "\n".join(menu))
-        from gpview_agent.screen import transcript_window
+        from gpview_agent.screen import ENTER_SCREEN, transcript_window
+
+        self.assertNotIn("1000", ENTER_SCREEN)
+        self.assertNotIn("1006", ENTER_SCREEN)
 
         long = "alpha " * 30
         window, offset = transcript_window([long, "END"], width=20, height=3, scroll=0)

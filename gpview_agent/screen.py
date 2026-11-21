@@ -19,6 +19,10 @@ MARK = (
     "      ····            ····",
 )
 TAGLINE = "wave function analysis and visualization"
+# The alternate screen is ours. Mouse tracking is left off so a drag selects text and the terminal can copy it.
+# Page Up, Page Down, and the arrow keys scroll. The wheel stays with the terminal.
+ENTER_SCREEN = "\033[?1049h\033[2J\033[H"
+EXIT_SCREEN = "\033[?25h\033[?1049l"
 
 
 def short_directory(path: Path | None = None) -> str:
@@ -144,13 +148,13 @@ class SessionView:
 
     def __enter__(self) -> "SessionView":
         if self.enabled:
-            sys.stdout.write("\033[?1049h\033[?1000h\033[?1006h\033[2J\033[H")
+            sys.stdout.write(ENTER_SCREEN)
             sys.stdout.flush()
         return self
 
     def __exit__(self, *_exc) -> None:
         if self.enabled:
-            sys.stdout.write("\033[?1006l\033[?1000l\033[?25h\033[?1049l")
+            sys.stdout.write(EXIT_SCREEN)
             sys.stdout.flush()
 
     def add(self, text: str, role: str = "agent") -> None:

@@ -385,6 +385,7 @@ def _shortcuts() -> str:
             "  /model       choose the model",
             "  /effort      low, medium, or high",
             "  pgup pgdn    scroll the conversation. Up and down do the same when the line is empty.",
+            "  drag         select text in the chat and copy it with the terminal.",
             "",
             "A normal request is routed before the model speaks.",
             "answer explains, plan lists steps, act runs tools, and fix repairs a failure.",
