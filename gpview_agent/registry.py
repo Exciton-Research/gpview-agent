@@ -76,6 +76,9 @@ class Registry:
         if item is None:
             return fail(f"unknown tool {name}")
         try:
+            from gpview_agent.workspace import guard_arguments
+
+            guard_arguments(arguments)
             result = item["handler"](arguments)
         except ToolError as exc:
             return fail(exc.message)

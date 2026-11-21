@@ -2,36 +2,37 @@
 
 from __future__ import annotations
 
+import shlex
 import subprocess
 from pathlib import Path
 
 from gpview_agent.registry import ToolError, ok, registry
-
-_cwd = Path.cwd()
+from gpview_agent.workspace import guard_command, note_cwd, shell_cwd
 
 
 def bash(arguments: dict) -> dict:
     """Run one bash command. The working directory carries over to the next call."""
-    global _cwd
     command = str(arguments.get("command", "")).strip()
     if not command:
         raise ToolError("command is empty")
     folded = " ".join(command.lower().replace("_", " ").replace("-", " ").split())
     if "na esmd" in folded or "naesmd" in command.lower() or " namd" in f" {folded} ":
         raise ToolError("NAMD and NA-ESMD are not part of GPView")
+    cwd = shell_cwd()
     if arguments.get("cwd"):
         requested = Path(str(arguments["cwd"])).expanduser()
         if not requested.is_dir():
             raise ToolError(f"not a directory: {requested}")
-        _cwd = requested.resolve()
-    elif not _cwd.is_dir():
-        _cwd = Path.cwd()
+        guard_command(f"cd {shlex.quote(str(requested))}", cwd)
+        note_cwd(requested)
+        cwd = shell_cwd()
+    guard_command(command, cwd)
     timeout = min(int(arguments.get("timeout", 60)), 120)
     wrapped = f"{command}\n__rc=$?\nprintf '\\n__GPVIEW_CWD__%s\\n' \"$PWD\"\nexit $__rc"
     try:
         completed = subprocess.run(
             ["/bin/bash", "-lc", wrapped],
-            cwd=_cwd,
+            cwd=cwd,
             text=True,
             capture_output=True,
             timeout=timeout,
@@ -44,11 +45,11 @@ def bash(arguments: dict) -> dict:
         output, _, tail = output.rpartition(marker)
         reported = tail.strip().splitlines()[0] if tail.strip() else ""
         if reported and Path(reported).is_dir():
-            _cwd = Path(reported)
+            note_cwd(Path(reported))
     return ok(
         {
             "command": command,
-            "cwd": str(_cwd),
+            "cwd": str(shell_cwd()),
             "code": completed.returncode,
             "output": output[:8000],
         }
@@ -59,7 +60,7 @@ def _register() -> None:
     registry.register(
         "bash",
         "computer",
-        "Run a bash command on this Linux or macOS machine. The working directory persists, so cd stays in effect. Use this to list, read, write, and run programs. There is no graphical desktop.",
+        "Run a bash command in the current folder. Put new logs in logs/ and experiment files in experiments/. The working directory persists. Leaving this folder, or a global command such as sudo or a package install, needs the person's permission. There is no graphical desktop.",
         {
             "type": "object",
             "properties": {

@@ -140,6 +140,14 @@ def _agent_brief(agent: str, skill_name: str | None = None) -> str:
 
 
 def _run_chat(parsed: dict, settings, messages: list[dict], write=print, intent: str = "act", agent: str | None = None) -> int:
+    from gpview_agent.workspace import prepare, ready
+
+    if not ready():
+        try:
+            prepare()
+        except OSError as exc:
+            write(f"gpview: cannot use this folder: {exc}")
+            return 1
     text = user_message(parsed["message"], parsed["paths"], parsed["options"])
     routed, skill_name = route(parsed["message"], parsed["paths"])
     agent = agent or routed
@@ -379,12 +387,16 @@ def _shortcuts() -> str:
             "",
             "A normal request is routed before the model speaks.",
             "answer explains, plan lists steps, act runs tools, and fix repairs a failure.",
+            "New files stay in this folder: logs/ for logs, experiments/ for everything else.",
+            "A command that leaves this folder, or a global command, asks for permission.",
             "? closes this.",
         ]
     )
 
 
 def session() -> int:
+    from gpview_agent.workspace import prepare, set_approver
+
     settings = load_settings()
     messages = [{"role": "system", "content": system_prompt()}]
     pending_intent = None
@@ -396,6 +408,15 @@ def session() -> int:
 
         def read_secret() -> str:
             return screen.secret(settings)
+
+        try:
+            folder = prepare()
+        except OSError as exc:
+            say(f"Cannot create logs/ and experiments/ in this folder: {exc}")
+            folder = None
+        if folder is not None:
+            set_approver(lambda reason: screen.confirm(settings, reason))
+            say(f"Working in {folder}. Logs go in logs/. Experiments go in experiments/.")
 
         while True:
             try:

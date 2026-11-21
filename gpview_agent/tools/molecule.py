@@ -267,7 +267,9 @@ def view_molecule(arguments: dict) -> dict:
     title = _title(path) if path.suffix.lower() == ".xyz" else path.stem
     orders = _fchk_mayer(path) if classify(path) == "gaussian-fchk" else None
     payload = _payload(title, atoms, orders)
-    output = Path(arguments["output"]) if arguments.get("output") else path.with_suffix(".html")
+    from gpview_agent.workspace import place
+
+    output = Path(arguments["output"]) if arguments.get("output") else place(path.with_suffix(".html"))
     output.write_text(_page(title, payload))
     return ok(
         {
@@ -367,7 +369,11 @@ def _serve(directory: Path) -> str:
 
 
 def show_examples(arguments: dict) -> dict:
-    directory = Path(arguments["output"]) if arguments.get("output") else Path.home() / ".cache" / "gpview" / "examples"
+    from gpview_agent.workspace import experiments
+
+    folder = experiments()
+    fallback = folder / "examples" if folder is not None else Path.home() / ".cache" / "gpview" / "examples"
+    directory = Path(arguments["output"]) if arguments.get("output") else fallback
     directory.mkdir(parents=True, exist_ok=True)
     items = []
     for path in example_files():

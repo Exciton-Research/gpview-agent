@@ -585,16 +585,53 @@ class AgentTests(unittest.TestCase):
 
     def test_bash_keeps_the_working_directory(self):
         from gpview_agent.tools.computer import bash
+        from gpview_agent.workspace import prepare, reset
 
         with tempfile.TemporaryDirectory() as tmp:
-            first = bash({"command": "pwd", "cwd": tmp})
-            self.assertEqual(first["code"], 0)
-            self.assertIn(str(Path(tmp).resolve()), first["output"])
-            moved = bash({"command": "mkdir -p nested && cd nested && pwd"})
-            self.assertEqual(moved["code"], 0)
-            self.assertTrue(moved["cwd"].endswith("nested"))
-            stayed = bash({"command": "pwd"})
-            self.assertEqual(stayed["cwd"], moved["cwd"])
+            try:
+                prepare(Path(tmp))
+                first = bash({"command": "pwd"})
+                self.assertEqual(first["code"], 0)
+                self.assertIn(str(Path(tmp).resolve()), first["output"])
+                moved = bash({"command": "mkdir -p nested && cd nested && pwd"})
+                self.assertEqual(moved["code"], 0)
+                self.assertTrue(moved["cwd"].endswith("nested"))
+                stayed = bash({"command": "pwd"})
+                self.assertEqual(stayed["cwd"], moved["cwd"])
+            finally:
+                reset()
+
+    def test_workspace_keeps_files_local(self):
+        import shlex
+        import shutil
+
+        from gpview_agent.registry import ToolError, registry
+        from gpview_agent.tools.computer import bash
+        from gpview_agent.workspace import prepare, reset, set_approver
+
+        other = Path(tempfile.mkdtemp())
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            try:
+                prepare(root)
+                made = bash({"command": "printf hi > experiments/note.txt"})
+                self.assertEqual(made["code"], 0)
+                self.assertEqual((root / "experiments" / "note.txt").read_text(), "hi")
+                self.assertTrue((root / "logs").is_dir())
+                with self.assertRaises(ToolError):
+                    bash({"command": "touch ../outside.txt"})
+                with self.assertRaises(ToolError):
+                    bash({"command": "sudo ls"})
+                denied = registry.call("bash", {"command": "printf x > /tmp/gpview-outside.txt"})
+                self.assertFalse(denied["ok"])
+                set_approver(lambda _reason: True)
+                moved = bash({"command": f"cd {shlex.quote(str(other))} && pwd"})
+                self.assertEqual(Path(moved["cwd"]), other.resolve())
+                self.assertTrue((other / "logs").is_dir())
+                self.assertTrue((other / "experiments").is_dir())
+            finally:
+                reset()
+                shutil.rmtree(other, ignore_errors=True)
 
     def test_cube_slice_writes_an_svg(self):
         with tempfile.TemporaryDirectory() as tmp:

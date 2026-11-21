@@ -252,6 +252,39 @@ class SessionView:
                 buffer += typed
                 selected = 0
 
+    def confirm(self, settings, question: str) -> bool:
+        """Ask before an operation outside the current folder or a global command."""
+        self.add(question)
+        self.add("Allow this? y or n")
+        self.busy = False
+        answer = ""
+        try:
+            if not self.enabled:
+                answer = input("allow? [y/n] ")
+            else:
+                buffer = ""
+                while True:
+                    self.draw(settings, buffer)
+                    chunk = _read_chunk()
+                    if chunk in {"\x03", "\x04"}:
+                        answer = ""
+                        break
+                    if chunk in {"\r", "\n"}:
+                        answer = buffer
+                        break
+                    if chunk in {"\x7f", "\x08"}:
+                        buffer = buffer[:-1]
+                        continue
+                    typed = "".join(ch for ch in chunk if ch.isprintable())
+                    if typed:
+                        buffer += typed
+        except (EOFError, KeyboardInterrupt):
+            answer = ""
+        allowed = answer.strip().lower() in {"y", "yes"}
+        self.add("allowed" if allowed else "denied")
+        self.draw(settings)
+        return allowed
+
     def secret(self, settings) -> str:
         if not self.enabled:
             return input()
