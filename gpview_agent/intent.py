@@ -12,6 +12,22 @@ def classify_intent(message: str, paths: list[str], failed: bool = False) -> str
     text = message.lower().strip()
     if failed or any(word in text for word in ("fix", "failed", "error", "retry", "wrong")):
         return "fix"
+    if any(
+        phrase in text
+        for phrase in (
+            "not in the file",
+            "not in that file",
+            "no such file",
+            "no file",
+            "didn't create",
+            "did not create",
+            "not created",
+            "you didn't",
+            "you did not",
+            "where is the file",
+        )
+    ):
+        return "fix"
     if text.startswith(("plan ", "plan the", "what should", "which steps", "workflow")) or " plan " in f" {text} ":
         return "plan"
     if wants_examples(text):
@@ -19,7 +35,23 @@ def classify_intent(message: str, paths: list[str], failed: bool = False) -> str
     asks = text.startswith(("how", "what", "why", "explain", "tell me", "describe", "what's", "whats"))
     acts = any(
         word in text
-        for word in ("compute", "calculate", "build", "write", "run", "make", "square", "convert", "extract", "plot", "visualize", "slice")
+        for word in (
+            "compute",
+            "calculate",
+            "build",
+            "write",
+            "create",
+            "save",
+            "generate",
+            "run",
+            "make",
+            "square",
+            "convert",
+            "extract",
+            "plot",
+            "visualize",
+            "slice",
+        )
     )
     if asks and not acts:
         return "answer"

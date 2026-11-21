@@ -175,9 +175,16 @@ def _run_chat(parsed: dict, settings, messages: list[dict], write=print, intent:
     elif intent == "plan":
         text += "\nList the steps. Do not run them."
     elif intent == "fix":
-        text += "\nThe last attempt failed. Correct it and finish."
+        text += (
+            "\nThe last attempt failed. Correct it and finish. "
+            "If a file is missing, create it with bash in experiments/ or logs/. Do not tell the person to paste it."
+        )
     elif not ran_examples:
-        text += "\nCall the tools and report the numbers they return."
+        text += (
+            "\nCall the tools and report the numbers they return. "
+            "If they asked for a file, write it with bash in experiments/ or logs/ and confirm that path. "
+            "Do not tell them to paste or save it."
+        )
     messages.append({"role": "user", "content": text})
 
     def on_tool(name: str, result: dict) -> None:

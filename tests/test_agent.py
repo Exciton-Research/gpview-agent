@@ -440,6 +440,8 @@ class AgentTests(unittest.TestCase):
         self.assertEqual(matching_commands("/mod")[0][0], "/model")
         self.assertTrue(any(name == "/wavefunction" for name, _text in matching_commands("/wave")))
         self.assertEqual(classify_intent("how to analyze wavefunction", []), "answer")
+        self.assertEqual(classify_intent("can you create a h2o opt gaussian", []), "act")
+        self.assertEqual(classify_intent("it is not in the file", []), "fix")
         from gpview_agent.__main__ import _tool_text
 
         shown = _tool_text(
