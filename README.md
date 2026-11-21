@@ -25,7 +25,7 @@ export GPVIEW_MODEL=gpt-6.2-sol
 
 Keys typed with `--add-key` or `/key` are stored in `~/.config/gpview/config.json` and are not printed back. `/provider gpt` or `/provider claude` switches the API. `/model NAME` changes the model. GPT-6 tool calls go to the Responses API, which is what `gpt-6.2-sol` and `gpt-6.1-sol` require. A local OpenAI-compatible server can set `GPVIEW_BASE_URL` and omit the key.
 
-With no arguments, `gpview` opens a chat. A quoted request runs once.
+With no arguments, `gpview` opens a full-screen session: the directory in the header, a composer at the bottom, and the model in the status line. `?` lists the shortcuts. A quoted request runs once and stays on the ordinary terminal.
 
 ```sh
 gpview

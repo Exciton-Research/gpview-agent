@@ -299,6 +299,33 @@ class AgentTests(unittest.TestCase):
         from gpview_agent.chat import setup_hint
 
         self.assertEqual(setup_hint(settings), "gpt  other-model  ready")
+        from gpview_agent.screen import render_frame
+
+        welcome = render_frame(
+            width=80,
+            height=24,
+            version="1.2.0",
+            directory="~/legacy-GPView",
+            model="gpt-6.2-sol",
+            state="ready",
+            transcript=[],
+        )
+        joined = "\n".join(welcome)
+        self.assertIn("GPView  1.2.0", joined)
+        self.assertIn("wave function analysis and visualization", joined)
+        self.assertIn("gpt-6.2-sol  ready", joined)
+        self.assertIn("~/legacy-GPView", joined)
+        talking = render_frame(
+            width=80,
+            height=24,
+            version="1.2.0",
+            directory="~/legacy-GPView",
+            model="gpt-6.2-sol",
+            state="working",
+            transcript=["you  how to analyze a wavefunction"],
+        )
+        self.assertIn("you  how to analyze a wavefunction", "\n".join(talking))
+        self.assertNotIn("wave function analysis and visualization", "\n".join(talking))
         from gpview_agent.__main__ import resolve_model_choice
 
         self.assertEqual(resolve_model_choice("1"), ("gpt", "gpt-6.2-sol"))

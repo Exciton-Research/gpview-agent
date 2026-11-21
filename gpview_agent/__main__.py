@@ -18,8 +18,10 @@ from gpview_agent.chat import (
     system_prompt,
     user_message,
 )
+from gpview_agent import __version__
 from gpview_agent.loop import render, run_request
 from gpview_agent.router import SPECIALISTS
+from gpview_agent.screen import SessionView
 from gpview_agent.skills_loader import load_skills
 
 HELP = """\
@@ -94,9 +96,9 @@ VALUE_FLAGS = {
 }
 INT_FLAGS = {"--atom1", "--atom2", "--record", "--nbasis", "--nstates", "--quality", "--orbital"}
 FLOAT_FLAGS = {"--factor", "--sigma"}
-def _show_tool(name: str, result: dict) -> None:
+def _tool_text(name: str, result: dict) -> str:
     status = "ok" if result.get("ok") else "error"
-    print(f"  {name}: {status}")
+    lines = [f"  {name}: {status}"]
     for key, value in result.items():
         if key == "ok":
             continue
@@ -104,21 +106,25 @@ def _show_tool(name: str, result: dict) -> None:
         text = str(text)
         if len(text) > 500:
             text = text[:500] + "..."
-        print(f"    {key}: {text}")
+        lines.append(f"    {key}: {text}")
+    return "\n".join(lines)
 
 
-def _run_chat(parsed: dict, settings, messages: list[dict]) -> int:
+def _run_chat(parsed: dict, settings, messages: list[dict], write=print) -> int:
     messages.append({"role": "user", "content": user_message(parsed["message"], parsed["paths"], parsed["options"])})
+
+    def on_tool(name: str, result: dict) -> None:
+        write(_tool_text(name, result))
+
     try:
-        outcome = converse(messages, model_complete(settings), on_tool=_show_tool)
+        outcome = converse(messages, model_complete(settings), on_tool=on_tool)
     except (OSError, ValueError, ModelError) as exc:
-        print(f"gpview: {exc}", file=sys.stderr)
+        write(f"gpview: {exc}")
         return 1
     if parsed["options"].get("json"):
-        print(json.dumps({"model": settings.model, **outcome}, indent=2))
-    else:
-        if outcome["reply"]:
-            print(outcome["reply"])
+        write(json.dumps({"model": settings.model, **outcome}, indent=2))
+    elif outcome["reply"]:
+        write(outcome["reply"])
     return 0
 
 
@@ -255,10 +261,12 @@ def resolve_model_choice(choice: str) -> tuple[str, str]:
     raise ValueError("Choose a number from /model, or type a model id such as gpt-6.2-astra.")
 
 
-def _print_models(settings) -> None:
+def _model_lines(settings) -> list[str]:
+    lines = []
     for index, (_provider, model) in enumerate(MODELS, start=1):
         mark = "  *" if model == settings.model else ""
-        print(f"  {index}  {model}{mark}")
+        lines.append(f"  {index}  {model}{mark}")
+    return lines
 
 
 def _apply_model(settings, choice: str):
@@ -266,116 +274,143 @@ def _apply_model(settings, choice: str):
     return load_settings(model, provider)
 
 
-def _read_key(settings):
+def _read_key(settings, say=print, read_secret=None):
     """Ask for the key for the model already chosen. Enter skips. The key is not printed."""
-    print(f"Paste the {settings.provider} key for {settings.model}. It stays hidden. Press Enter to skip.")
-    secret = getpass.getpass("key: ")
+    say(f"Paste the {settings.provider} key for {settings.model}. It stays hidden. Press Enter to skip.")
+    secret = (read_secret or (lambda: getpass.getpass("key: ")))()
     if not secret.strip():
         return settings
     save_key(settings.provider, secret.strip())
     settings = load_settings(settings.model, settings.provider)
-    print("Saved.")
+    say("Saved.")
     return settings
 
 
-def _select_model(settings, choice: str):
+def _select_model(settings, choice: str, say=print, read_secret=None):
     """Apply a /model choice. An empty choice leaves the current model and does not ask for a key."""
     if not choice.strip():
-        print(setup_hint(settings))
+        say(setup_hint(settings))
         return settings
     settings = _apply_model(settings, choice)
-    print(setup_hint(settings))
+    say(setup_hint(settings))
     if not settings.ready:
-        settings = _read_key(settings)
-        print(setup_hint(settings))
+        settings = _read_key(settings, say, read_secret)
+        say(setup_hint(settings))
     return settings
+
+
+def _shortcuts() -> str:
+    return "\n".join(
+        [
+            "/model   choose a model, then add its key",
+            "/key     add the key for the current model",
+            "/skills  /agents  /clear  /help  /quit",
+        ]
+    )
 
 
 def session() -> int:
     settings = load_settings()
-    print("gpview")
-    print(setup_hint(settings))
     messages = [{"role": "system", "content": system_prompt()}]
-    while True:
-        try:
-            line = input("gpview> ")
-        except EOFError:
-            print()
-            return 0
-        except KeyboardInterrupt:
-            print()
-            continue
-        command = line.strip()
-        if not command:
-            continue
-        if command in {"/quit", "/exit", "quit", "exit"}:
-            return 0
-        if command in {"/help", "help"}:
-            print(HELP, end="")
-            continue
-        if command == "/skills":
-            _print_skills()
-            continue
-        if command == "/agents":
-            _print_agents()
-            continue
-        if command == "/clear":
-            messages[:] = [{"role": "system", "content": system_prompt()}]
-            print("Cleared.")
-            continue
-        if command == "/model" or command.startswith("/model "):
-            chosen = command[6:].strip()
-            if not chosen:
-                _print_models(settings)
-                try:
-                    chosen = input("model: ")
-                except (EOFError, KeyboardInterrupt):
-                    print()
+    with SessionView(__version__) as screen:
+        def say(text: str) -> None:
+            screen.add(text)
+            screen.draw(settings)
+
+        def read_secret() -> str:
+            return screen.secret(settings)
+
+        while True:
+            try:
+                line = screen.ask(settings)
+            except EOFError:
+                return 0
+            except KeyboardInterrupt:
+                continue
+            command = line.strip()
+            if not command:
+                continue
+            if command in {"/quit", "/exit", "quit", "exit"}:
+                return 0
+            if command in {"?", "/?"} or command in {"/help", "help"}:
+                say(_shortcuts() if command in {"?", "/?"} else HELP.rstrip())
+                continue
+            if command == "/skills":
+                say("\n".join(f"{skill['name']}: {skill['description']}" for skill in load_skills().values()))
+                continue
+            if command == "/agents":
+                say("\n".join(f"{name}: {spec['purpose']}" for name, spec in SPECIALISTS.items()))
+                continue
+            if command == "/clear":
+                messages[:] = [{"role": "system", "content": system_prompt()}]
+                screen.transcript.clear()
+                continue
+            if command == "/model" or command.startswith("/model "):
+                chosen = command[6:].strip()
+                if not chosen:
+                    say("\n".join(_model_lines(settings)))
+                    try:
+                        chosen = screen.ask(settings).strip()
+                    except EOFError:
+                        return 0
+                    except KeyboardInterrupt:
+                        continue
+                if not chosen:
                     continue
-            try:
-                settings = _select_model(settings, chosen)
-            except ValueError as exc:
-                print(exc)
-            except (EOFError, KeyboardInterrupt):
-                print()
-            continue
-        if command == "/provider" or command.startswith("/provider "):
-            chosen = command[len("/provider"):].strip()
-            if not chosen:
-                print("gpt or claude")
+                try:
+                    settings = _select_model(settings, chosen, say, read_secret)
+                except ValueError as exc:
+                    say(str(exc))
+                except (EOFError, KeyboardInterrupt):
+                    continue
                 continue
-            try:
-                settings = load_settings(provider=chosen)
-            except ValueError as exc:
-                print(f"gpview: {exc}", file=sys.stderr)
-                continue
-            print(setup_hint(settings))
-            continue
-        if command == "/key" or command.startswith("/key "):
-            chosen = command[len("/key"):].strip()
-            if chosen and chosen != settings.provider:
+            if command == "/provider" or command.startswith("/provider "):
+                chosen = command[len("/provider"):].strip()
+                if not chosen:
+                    say("gpt or claude")
+                    continue
                 try:
                     settings = load_settings(provider=chosen)
                 except ValueError as exc:
-                    print(f"gpview: {exc}", file=sys.stderr)
+                    say(str(exc))
                     continue
+                say(setup_hint(settings))
+                continue
+            if command == "/key" or command.startswith("/key "):
+                chosen = command[len("/key"):].strip()
+                if chosen and chosen != settings.provider:
+                    try:
+                        settings = load_settings(provider=chosen)
+                    except ValueError as exc:
+                        say(str(exc))
+                        continue
+                try:
+                    settings = _read_key(settings, say, read_secret)
+                except ValueError as exc:
+                    say(str(exc))
+                    continue
+                except (EOFError, KeyboardInterrupt):
+                    continue
+                say(setup_hint(settings))
+                continue
+            if not settings.ready:
+                say("Use /model to choose a model.")
+                continue
+            screen.add(f"you  {command}")
+            screen.busy = True
+            screen.draw(settings)
+
+            def write(text: str, _screen=screen, _settings=settings) -> None:
+                _screen.busy = False
+                _screen.add(text)
+                _screen.draw(_settings)
+
             try:
-                settings = _read_key(settings)
-            except ValueError as exc:
-                print(f"gpview: {exc}", file=sys.stderr)
-                continue
-            except (EOFError, KeyboardInterrupt):
-                print()
-                continue
-            print(setup_hint(settings))
-            continue
-        if not settings.ready:
-            print("Use /model to choose a model.")
-            continue
-        try:
-            _run_chat(parse_request(command), settings, messages)
-        except (OSError, ValueError) as exc:
-            print(f"gpview: {exc}", file=sys.stderr)
+                _run_chat(parse_request(command), settings, messages, write)
+            except (OSError, ValueError) as exc:
+                write(f"gpview: {exc}")
+            screen.busy = False
+            screen.draw(settings)
 
 
 def _add_key(args: list[str]) -> int:
