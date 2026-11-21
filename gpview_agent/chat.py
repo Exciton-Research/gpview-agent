@@ -22,13 +22,13 @@ PROVIDERS = {
     "gpt": {
         "label": "GPT",
         "base_url": "https://api.openai.com/v1",
-        "default_model": "gpt-4.1",
+        "default_model": "gpt-6.2-sol",
         "env": ("GPVIEW_OPENAI_API_KEY", "OPENAI_API_KEY", "GPVIEW_API_KEY"),
     },
     "claude": {
         "label": "Claude",
         "base_url": "https://api.anthropic.com/v1",
-        "default_model": "claude-sonnet-4-5",
+        "default_model": "claude-sonnet-5-5",
         "env": ("GPVIEW_ANTHROPIC_API_KEY", "ANTHROPIC_API_KEY"),
     },
 }
@@ -158,6 +158,8 @@ def converse(messages: list[dict], complete, limit: int = 12, on_tool=None) -> d
         record = {"role": "assistant", "content": message.get("content")}
         if calls:
             record["tool_calls"] = calls
+        if message.get("anthropic_content"):
+            record["anthropic_content"] = message["anthropic_content"]
         messages.append(record)
         if not calls:
             return {"reply": message.get("content") or "", "results": results}
@@ -228,6 +230,9 @@ def anthropic_messages(messages: list[dict]) -> tuple[str, list[dict]]:
             else:
                 converted.append({"role": "user", "content": [block]})
             continue
+        if role == "assistant" and message.get("anthropic_content"):
+            converted.append({"role": "assistant", "content": message["anthropic_content"]})
+            continue
         if role == "assistant" and message.get("tool_calls"):
             content = []
             if message.get("content"):
@@ -270,6 +275,9 @@ def from_anthropic(body: dict) -> dict:
     message: dict = {"role": "assistant", "content": "\n".join(text) or None}
     if calls:
         message["tool_calls"] = calls
+    blocks = body.get("content") or []
+    if any(block.get("type") == "thinking" for block in blocks):
+        message["anthropic_content"] = blocks
     return message
 
 
@@ -304,11 +312,13 @@ def anthropic_complete(settings: Settings):
         system, converted = anthropic_messages(messages)
         payload = {
             "model": settings.model,
-            "max_tokens": 4096,
+            "max_tokens": 8192,
             "system": system,
             "messages": converted,
             "tools": _anthropic_tools(tools),
         }
+        if settings.model == "claude-sonnet-5-5":
+            payload["thinking"] = {"type": "between_tools"}
         body = _post_json(
             settings.base_url + "/messages",
             payload,

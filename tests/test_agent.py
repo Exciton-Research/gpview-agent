@@ -344,6 +344,14 @@ class AgentTests(unittest.TestCase):
         system, converted = anthropic_messages(messages)
         self.assertEqual(system, "sys")
         self.assertEqual(converted[-1]["content"][0]["type"], "tool_result")
+        from gpview_agent.chat import from_anthropic
+
+        thought = {"type": "thinking", "thinking": "", "signature": "sig"}
+        echoed = from_anthropic(
+            {"content": [thought, {"type": "tool_use", "id": "1", "name": "bash", "input": {"command": "pwd"}}]}
+        )
+        _, replayed = anthropic_messages([{"role": "user", "content": "hi"}, echoed])
+        self.assertEqual(replayed[1]["content"][0], thought)
         with tempfile.TemporaryDirectory() as tmp:
             config = Path(tmp) / "config.json"
             env = {
@@ -359,7 +367,7 @@ class AgentTests(unittest.TestCase):
                 save_key("claude", "sk-test")
                 settings = load_settings()
             self.assertEqual(settings.provider, "claude")
-            self.assertEqual(settings.model, "claude-sonnet-4-5")
+            self.assertEqual(settings.model, "claude-sonnet-5-5")
             self.assertTrue(settings.ready)
             stored = config.read_text()
             self.assertIn("sk-test", stored)

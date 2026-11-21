@@ -20,7 +20,7 @@ gpview --add-key claude
 export OPENAI_API_KEY=...
 export ANTHROPIC_API_KEY=...
 export GPVIEW_PROVIDER=gpt
-export GPVIEW_MODEL=gpt-4.1
+export GPVIEW_MODEL=gpt-6.2-sol
 ```
 
 Keys typed with `--add-key` or `/key` are stored in `~/.config/gpview/config.json` and are not printed back. `/provider gpt` or `/provider claude` switches the API. `/model NAME` changes the model. A local OpenAI-compatible server can set `GPVIEW_BASE_URL` and omit the key.
