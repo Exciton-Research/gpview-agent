@@ -849,6 +849,57 @@ class AgentTests(unittest.TestCase):
             server.shutdown()
             server.server_close()
 
+    def test_gaussian_job_writes_the_input_and_a_log(self):
+        import shutil
+
+        from gpview_agent.intent import classify_intent
+        from gpview_agent.loop import plan
+        from gpview_agent.registry import registry
+        from gpview_agent.tools.gaussian import job_arguments, wants_gaussian_job
+        from gpview_agent.workspace import prepare, reset
+
+        phrase = "can you create a h2o opt gausian"
+        self.assertEqual(classify_intent(phrase, []), "act")
+        self.assertTrue(wants_gaussian_job(phrase))
+        self.assertFalse(wants_gaussian_job("how does a gaussian optimization work"))
+        spec = job_arguments(phrase)
+        self.assertEqual(spec["name"], "h2o_opt")
+        self.assertEqual(plan(phrase, [], {}), [("gaussian_job", spec)])
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            try:
+                prepare(folder)
+                result = registry.call("gaussian_job", spec)
+            finally:
+                reset()
+            self.assertTrue(result["ok"])
+            gjf = folder / "experiments" / "h2o_opt.gjf"
+            log = folder / "logs" / "h2o_opt.log"
+            self.assertIn("#p B3LYP/6-31G(d) Opt", gjf.read_text())
+            self.assertIn("O ", gjf.read_text())
+            self.assertGreater(log.stat().st_size, 0)
+            if not (shutil.which("g16") or shutil.which("g09")):
+                self.assertEqual(log.read_text(), "g16: command not found\n")
+            self.assertEqual(result["input"], str(gjf))
+            self.assertEqual(result["log"], str(log))
+
+    def test_gateway_service_restarts_and_the_readme_is_current(self):
+        from gpview_agent.gateway import launchd_plist, systemd_unit
+
+        unit = systemd_unit(["/usr/bin/gpview", "gateway", "run"], "/home/tshi/gpview")
+        self.assertIn("Restart=on-failure", unit)
+        self.assertIn("ExecStart=/usr/bin/gpview gateway run", unit)
+        self.assertIn("WorkingDirectory=/home/tshi/gpview", unit)
+        self.assertNotIn("xoxb-", unit)
+        plist = launchd_plist(["/usr/bin/gpview", "gateway", "run"], "/home/tshi/gpview")
+        self.assertIn("<key>KeepAlive</key>", plist)
+        self.assertIn("<string>gateway</string>", plist)
+        self.assertIn("<string>run</string>", plist)
+        readme = (Path(__file__).resolve().parent.parent / "README.md").read_text()
+        self.assertNotIn("are not converted", readme)
+        self.assertIn("unrestricted", readme)
+        self.assertIn("NAMD and NA-ESMD are not part of GPView", readme)
+
 
 def _write_fchk(path: Path, nbasis: int, contraction: float = 1.0, ci=(1.0,), scf=(0.0,)) -> None:
     coordinates = "0.0 0.0 0.0"

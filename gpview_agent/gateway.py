@@ -4,13 +4,17 @@ from __future__ import annotations
 
 import base64
 import hmac
+import html
 import json
 import os
 import queue
 import re
 import secrets
+import shlex
+import shutil
 import socket
 import ssl
+import subprocess
 import sys
 import threading
 import time
@@ -18,6 +22,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 
 from gpview_agent.chat import _read_config, config_path, load_settings, system_prompt
 
@@ -42,12 +47,17 @@ Other tools POST to the local inbox:
 
 The gateway token is created once and stored in the GPView config file.
 
-  gpview gateway setup     save Slack tokens and the member allowlist
-  gpview gateway status    show what is configured, without secrets
-  gpview gateway           run in the foreground
+  gpview gateway setup       save Slack tokens and the member allowlist
+  gpview gateway status      show what is configured, without secrets
+  gpview gateway             run in the foreground
+  gpview gateway install     keep it running after the terminal closes
+  gpview gateway stop
+  gpview gateway uninstall
 
 Inside the chat, /gateway shows the same status.
 Slack denies everyone until a member ID is saved. That is the Hermes default.
+install uses a systemd user service on Linux and a launchd agent on macOS.
+The service works in the folder where you run install.
 """
 
 
@@ -234,6 +244,7 @@ def status_text() -> str:
         lines.append(f"slack: configured, {who}")
     else:
         lines.append("slack: not configured. Run gpview gateway setup")
+    lines.append(service_status())
     lines.append("Direct messages and @mentions are answered. Other tools POST to the inbox.")
     return "\n".join(lines)
 
@@ -534,6 +545,156 @@ def _mark_stopped() -> None:
         return
 
 
+def launch_command() -> list[str]:
+    found = shutil.which("gpview")
+    if found:
+        return [found, "gateway", "run"]
+    return [sys.executable, "-m", "gpview_agent", "gateway", "run"]
+
+
+def systemd_unit(command: list[str], folder: str) -> str:
+    """A user service that restarts the gateway when it stops."""
+    start = " ".join(shlex.quote(part) for part in command)
+    return (
+        "[Unit]\n"
+        "Description=GPView gateway\n"
+        "After=network-online.target\n"
+        "\n"
+        "[Service]\n"
+        "Type=simple\n"
+        f"WorkingDirectory={folder}\n"
+        f"ExecStart={start}\n"
+        "Restart=on-failure\n"
+        "RestartSec=2\n"
+        "\n"
+        "[Install]\n"
+        "WantedBy=default.target\n"
+    )
+
+
+def launchd_plist(command: list[str], folder: str) -> str:
+    arguments = "\n".join(f"    <string>{html.escape(part)}</string>" for part in command)
+    return (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n'
+        '<plist version="1.0">\n'
+        "<dict>\n"
+        "  <key>Label</key>\n"
+        "  <string>gpview.gateway</string>\n"
+        "  <key>WorkingDirectory</key>\n"
+        f"  <string>{html.escape(folder)}</string>\n"
+        "  <key>ProgramArguments</key>\n"
+        "  <array>\n"
+        f"{arguments}\n"
+        "  </array>\n"
+        "  <key>RunAtLoad</key>\n"
+        "  <true/>\n"
+        "  <key>KeepAlive</key>\n"
+        "  <true/>\n"
+        "</dict>\n"
+        "</plist>\n"
+    )
+
+
+def _service_paths() -> tuple[Path, str]:
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "LaunchAgents" / "gpview.gateway.plist", "launchd"
+    return Path.home() / ".config" / "systemd" / "user" / "gpview-gateway.service", "systemd"
+
+
+def service_status() -> str:
+    """Whether the restarting service is installed. No secrets."""
+    path, kind = _service_paths()
+    if not path.is_file():
+        return "service: not installed. gpview gateway install keeps it running after the terminal closes"
+    if kind == "launchd":
+        return "service: installed (launchd). It stays up after the terminal closes"
+    systemctl = shutil.which("systemctl")
+    if systemctl is None:
+        return "service: unit is written, and systemctl is not available"
+    completed = subprocess.run(
+        [systemctl, "--user", "is-active", "gpview-gateway.service"],
+        capture_output=True,
+        text=True,
+    )
+    state = (completed.stdout or "").strip() or "unknown"
+    return f"service: {state}"
+
+
+def install_service(folder: Path | None = None) -> tuple[str, int]:
+    """Install the user service in the current folder and start it."""
+    try:
+        settings = load_settings()
+    except ValueError as exc:
+        return f"gpview: {exc}", 2
+    if not settings.ready:
+        return "Choose a model and save a key before installing the gateway.", 2
+    folder = (folder or Path.cwd()).resolve()
+    command = launch_command()
+    path, kind = _service_paths()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if kind == "launchd":
+        path.write_text(launchd_plist(command, str(folder)))
+        path.chmod(0o644)
+        uid = os.getuid()
+        target = f"gui/{uid}"
+        subprocess.run(["launchctl", "bootout", target, str(path)], capture_output=True, text=True)
+        completed = subprocess.run(["launchctl", "bootstrap", target, str(path)], capture_output=True, text=True)
+        if completed.returncode != 0:
+            detail = (completed.stderr or completed.stdout).strip()
+            return f"launchd agent written at {path}. launchctl: {detail}", 1
+        return f"gateway service is running from {folder}", 0
+    path.write_text(systemd_unit(command, str(folder)))
+    path.chmod(0o644)
+    systemctl = shutil.which("systemctl")
+    if systemctl is None:
+        return f"unit written at {path}. systemctl is not available, so it was not started", 1
+    subprocess.run([systemctl, "--user", "daemon-reload"], capture_output=True, text=True)
+    completed = subprocess.run(
+        [systemctl, "--user", "enable", "--now", "gpview-gateway.service"],
+        capture_output=True,
+        text=True,
+    )
+    if completed.returncode != 0:
+        detail = (completed.stderr or completed.stdout).strip()
+        return f"unit written at {path}. systemctl: {detail}", 1
+    return f"gateway service is running from {folder}", 0
+
+
+def _service_action(action: str) -> tuple[str, int]:
+    path, kind = _service_paths()
+    if not path.is_file() and action != "uninstall":
+        return "The gateway service is not installed. Run gpview gateway install.", 1
+    if kind == "launchd":
+        uid = os.getuid()
+        target = f"gui/{uid}/gpview.gateway"
+        if action == "uninstall":
+            subprocess.run(["launchctl", "bootout", target], capture_output=True, text=True)
+            path.unlink(missing_ok=True)
+            return "gateway service removed", 0
+        if action == "stop":
+            completed = subprocess.run(["launchctl", "bootout", target], capture_output=True, text=True)
+        else:
+            completed = subprocess.run(["launchctl", "kickstart", "-k", target], capture_output=True, text=True)
+        if completed.returncode != 0:
+            detail = (completed.stderr or completed.stdout).strip()
+            return f"launchctl: {detail}", 1
+        return f"gateway service {action}ed", 0
+    systemctl = shutil.which("systemctl")
+    if systemctl is None:
+        return "systemctl is not available", 1
+    if action == "uninstall":
+        subprocess.run([systemctl, "--user", "disable", "--now", "gpview-gateway.service"], capture_output=True, text=True)
+        path.unlink(missing_ok=True)
+        subprocess.run([systemctl, "--user", "daemon-reload"], capture_output=True, text=True)
+        return "gateway service removed", 0
+    completed = subprocess.run([systemctl, "--user", action, "gpview-gateway.service"], capture_output=True, text=True)
+    if completed.returncode != 0:
+        detail = (completed.stderr or completed.stdout).strip()
+        return f"systemctl: {detail}", 1
+    return f"gateway service {action}ed", 0
+
+
 def main(argv: list[str] | None = None) -> int:
     args = list(argv or [])
     command = args[0] if args else "run"
@@ -543,6 +704,14 @@ def main(argv: list[str] | None = None) -> int:
     if command == "status":
         print(status_text())
         return 0
+    if command == "install":
+        message, code = install_service()
+        print(message, file=sys.stderr if code else sys.stdout)
+        return code
+    if command in {"start", "stop", "uninstall"}:
+        message, code = _service_action(command)
+        print(message, file=sys.stderr if code else sys.stdout)
+        return code
     if command == "setup":
         import getpass
 

@@ -27,6 +27,8 @@ Keys typed with `--add-key` or `/key` are stored in `~/.config/gpview/config.jso
 
 With no arguments, `gpview` opens a session. Type `/` to list commands: the agents, `/answer`, `/plan`, `/act`, `/fix`, `/model`, and `/effort`. `?` explains how a request is routed. A quoted request runs once.
 
+`gpview gateway setup` saves Slack the way a messaging gateway does. `gpview gateway` answers direct messages, mentions, and a local inbox. `gpview gateway install` keeps that process running after the terminal closes.
+
 ```sh
 gpview
 gpview "what is the charge and basis size" molecule.fchk
@@ -50,6 +52,8 @@ Python 3.9 or later is enough. The tools use the standard library. `python3 -m g
 
 ## What the tools do not compute
 
-The wavefunction tools read fchk sections, write coordinates and Mulliken charges, expand an fchk into a wfx, build restricted natural orbitals, natural difference orbitals, and natural transition orbitals, extract text rwfdump records, and evaluate a wfx file. Cube jobs include orbital, closed-shell density, alpha, beta, total, and spin density, gradient, Laplacian, hole, particle, transition, attachment, and detachment. The unrestricted natural-orbital, NTO, and NDO twins are not converted. The viewer does not open FLTK or VTK windows.
+The wavefunction tools read fchk sections, write coordinates and Mulliken charges, and expand an fchk into a wfx. Natural orbitals, natural difference orbitals, and natural transition orbitals are built for both restricted and unrestricted wavefunctions. Cube jobs include orbital density, the closed-shell density, and alpha, beta, total, and spin density, plus the gradient, Laplacian, hole, particle, transition, attachment, and detachment, including the alpha, beta, total, and spin forms of those last five. Text rwfdump records are extracted and a wfx file can be evaluated on a grid. The picture is a browser page. It does not open FLTK or VTK windows.
 
-Restricted open-shell wavefunctions stay unsupported, matching the GPView 1.2 manual.
+A request to create a Gaussian job writes `experiments/<name>.gjf` and runs it. The program output is always `logs/<name>.log`. When Gaussian is not installed, that log says so.
+
+Restricted open-shell wavefunctions stay unsupported, matching the GPView 1.2 manual. NAMD and NA-ESMD are not part of GPView.

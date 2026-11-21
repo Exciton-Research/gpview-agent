@@ -51,6 +51,7 @@ Talk to the same agent from Slack or another tool:
   gpview gateway setup
   gpview gateway status
   gpview gateway
+  gpview gateway install
 
 Without a key, one-shot requests fall back to keyword routing.
 
@@ -163,6 +164,22 @@ def _run_chat(parsed: dict, settings, messages: list[dict], write=print, intent:
     if brief:
         text += "\n" + brief
     ran_examples = False
+    ran_job = False
+    if intent in {"act", "fix"} and not parsed["paths"]:
+        from gpview_agent.tools.gaussian import job_arguments, wants_gaussian_job
+
+        spec = job_arguments(parsed["message"]) if wants_gaussian_job(parsed["message"]) else None
+        if spec:
+            from gpview_agent.registry import registry
+
+            result = registry.call("gaussian_job", spec)
+            write(_tool_text("gaussian_job", result))
+            ran_job = True
+            text += (
+                "\ngaussian_job already ran. Report the gjf path and the log path from that result. "
+                "Do not say the file was not created. Do not use markdown.\n"
+                + json.dumps(result)
+            )
     if intent in {"act", "fix"} and skill_name == "molecule-examples" and not parsed["paths"]:
         try:
             report = run_request(parsed["message"], [], {"skill": skill_name, "output": parsed["options"].get("output")})
@@ -177,7 +194,9 @@ def _run_chat(parsed: dict, settings, messages: list[dict], write=print, intent:
             "Do not say the tool could not run. Do not use markdown.\n"
             + json.dumps(report["results"])
         )
-    if intent == "answer":
+    if ran_job:
+        pass
+    elif intent == "answer":
         text += "\nExplain the process. Do not call tools and do not invent numbers."
     elif intent == "plan":
         text += "\nList the steps. Do not run them."
@@ -189,7 +208,8 @@ def _run_chat(parsed: dict, settings, messages: list[dict], write=print, intent:
     elif not ran_examples:
         text += (
             "\nCall the tools and report the numbers they return. "
-            "If they asked for a file, write it with bash in experiments/ or logs/ and confirm that path. "
+            "If they asked for a file, write it in experiments/ or logs/ and confirm that path. "
+            "A Gaussian job is the gaussian_job tool. "
             "If they asked for a Gaussian job, run it and write logs/<name>.log, including the error when Gaussian is missing. "
             "Do not tell them to paste or save it, and do not tell them to run it themselves."
         )
@@ -204,7 +224,7 @@ def _run_chat(parsed: dict, settings, messages: list[dict], write=print, intent:
             model_complete(settings),
             on_tool=on_tool,
             on_note=write,
-            use_tools=intent in {"act", "fix"} and not ran_examples,
+            use_tools=intent in {"act", "fix"} and not ran_examples and not ran_job,
         )
     except (OSError, ValueError, ModelError) as exc:
         write(f"gpview: {exc}")
