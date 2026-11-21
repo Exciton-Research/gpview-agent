@@ -79,9 +79,13 @@ def load_settings(model: str | None = None, provider: str | None = None) -> Sett
         raise ValueError("provider must be gpt or claude")
     spec = PROVIDERS[chosen]
     block = file_values.get(chosen) if isinstance(file_values.get(chosen), dict) else {}
-    api_key = _first_env(spec["env"]) or str(block.get("api_key") or "")
-    if not api_key and chosen == "gpt":
-        api_key = str(file_values.get("api_key") or "")
+    file_key = str(block.get("api_key") or "")
+    if not file_key and chosen == "gpt":
+        file_key = str(file_values.get("api_key") or "")
+    env_key = _first_env(spec["env"])
+    api_key = normalize_api_key(env_key or file_key)
+    if file_key and not env_key and api_key != file_key:
+        save_key(chosen, api_key)
     base_url = (
         os.environ.get("GPVIEW_BASE_URL")
         or block.get("base_url")
@@ -101,6 +105,19 @@ def load_settings(model: str | None = None, provider: str | None = None) -> Sett
     )
 
 
+def normalize_api_key(api_key: str) -> str:
+    """Drop a second hidden paste. A project key pasted twice is the same text twice."""
+    key = api_key.strip()
+    if key.lower().startswith("bearer "):
+        key = key[7:].strip()
+    if len(key) >= 16 and len(key) % 2 == 0:
+        half = len(key) // 2
+        left = key[:half]
+        if left == key[half:] and left.startswith("sk-"):
+            return left
+    return key
+
+
 def save_key(provider: str, api_key: str) -> None:
     chosen = provider.lower()
     if chosen not in PROVIDERS:
@@ -109,7 +126,7 @@ def save_key(provider: str, api_key: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     data = _read_config()
     block = data.get(chosen) if isinstance(data.get(chosen), dict) else {}
-    block["api_key"] = api_key
+    block["api_key"] = normalize_api_key(api_key)
     data[chosen] = block
     data["provider"] = chosen
     path.write_text(json.dumps(data, indent=2) + "\n")
@@ -199,7 +216,9 @@ def openai_complete(settings: Settings):
             with urllib.request.urlopen(request, timeout=180) as response:
                 body = json.loads(response.read().decode())
         except urllib.error.HTTPError as exc:
-            detail = exc.read().decode(errors="replace")[:500]
+            detail = _safe_detail(exc.read().decode(errors="replace"))
+            if exc.code == 401:
+                detail = "The API rejected the key. Enter it once with /key."
             raise ModelError(f"model request failed ({exc.code}): {detail}") from exc
         except urllib.error.URLError as exc:
             raise ModelError(f"could not reach the model at {settings.base_url}: {exc.reason}") from exc
@@ -295,13 +314,22 @@ def _anthropic_tools(tools: list[dict]) -> list[dict]:
     return converted
 
 
+def _safe_detail(detail: str) -> str:
+    import re
+
+    cleaned = re.sub(r"sk-[A-Za-z0-9_\-*]{8,}", "[key]", detail)
+    return " ".join(cleaned.split())[:300]
+
+
 def _post_json(url: str, payload: dict, headers: dict) -> dict:
     request = urllib.request.Request(url, data=json.dumps(payload).encode(), headers=headers, method="POST")
     try:
         with urllib.request.urlopen(request, timeout=180) as response:
             return json.loads(response.read().decode())
     except urllib.error.HTTPError as exc:
-        detail = exc.read().decode(errors="replace")[:500]
+        detail = _safe_detail(exc.read().decode(errors="replace"))
+        if exc.code == 401:
+            detail = "The API rejected the key. Enter it once with /key."
         raise ModelError(f"model request failed ({exc.code}): {detail}") from exc
     except urllib.error.URLError as exc:
         raise ModelError(f"could not reach the model: {exc.reason}") from exc

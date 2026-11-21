@@ -305,6 +305,11 @@ class AgentTests(unittest.TestCase):
         self.assertEqual(resolve_model_choice("2"), ("gpt", "gpt-6.2-astra"))
         self.assertEqual(resolve_model_choice("3"), ("claude", "claude-sonnet-5-5"))
         self.assertEqual(resolve_model_choice("claude-opus-5-5"), ("claude", "claude-opus-5-5"))
+        from gpview_agent.chat import normalize_api_key
+
+        once = "sk-proj-example"
+        self.assertEqual(normalize_api_key(once + once), once)
+        self.assertEqual(normalize_api_key("Bearer " + once), once)
 
     def test_bash_keeps_the_working_directory(self):
         from gpview_agent.tools.computer import bash
