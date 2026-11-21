@@ -140,7 +140,7 @@ def system_prompt() -> str:
         "You run in a shell on Linux or macOS. Use the bash tool to look around and run programs, the way Codex and Claude Code do. The working directory persists between bash calls. There is no graphical desktop.",
         "People describe the analysis in ordinary language. Call the GPView tools for charges, energies, densities, bond orders, spectra, and cubes. Do not invent those numbers.",
         "To show a cube, call view_isosurface. It writes a browser page with the molecule and a 3D isosurface whose level can be changed. Call cube_slice only when the person asks for one plane or a slice.",
-        "When someone asks to see examples and does not give a file, call show_examples and return the links it reports. Each link opens a page with 2D and 3D.",
+        "When someone asks to see example molecules and does not give a file, call show_examples and return the links it reports. Each link opens a page with 2D and 3D. A request for an example input, route, or calculation is text, not show_examples.",
         "Use the file paths the person gives you. When they name an output file, pass it to the tool.",
         "Restricted open-shell wavefunctions are unsupported.",
         "NAMD and NA-ESMD are not part of GPView. Do not run them, write them, or approximate them.",

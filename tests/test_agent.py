@@ -546,6 +546,8 @@ class AgentTests(unittest.TestCase):
         self.assertEqual(classify_intent("I want to see 3d", []), "act")
         self.assertEqual(classify_intent("no, where is the link", []), "act")
         self.assertEqual(classify_intent("how to view a molecule", []), "answer")
+        self.assertEqual(classify_intent("can you show me an example of gaussian opt input with dft?", []), "answer")
+        self.assertNotEqual(route("can you show me an example of gaussian opt input with dft?", [])[1], "molecule-examples")
         self.assertEqual(route("I want to view the molecule, can you give me an example", [])[1], "molecule-examples")
         self.assertEqual(route("I want to see 3d", [])[1], "molecule-examples")
         self.assertEqual(route("where is the link", [])[1], "molecule-examples")

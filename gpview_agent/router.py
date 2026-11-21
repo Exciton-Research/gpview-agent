@@ -52,9 +52,11 @@ def wants_examples(message: str) -> bool:
     text = " ".join(message.lower().split())
     if any(word in text for word in ("orbital", "cube", "density", "isosurface")):
         return False
+    words = set(text.replace("-", " ").split())
+    if words & {"gaussian", "dft", "opt", "gjf", "input", "basis", "functional", "fchk", "wfx", "rwf", "dos"}:
+        return False
     phrases = (
         "some examples",
-        "an example",
         "show examples",
         "see examples",
         "load examples",
@@ -63,7 +65,6 @@ def wants_examples(message: str) -> bool:
         "example structures",
         "example structure",
         "give examples",
-        "give me an example",
         "list examples",
         "where is the link",
         "where's the link",
