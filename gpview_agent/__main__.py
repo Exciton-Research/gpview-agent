@@ -68,7 +68,8 @@ options:
   -h, --help
 
 session commands:
-  /provider gpt|claude  /key gpt|claude  /model NAME
+  The chat asks for the key when it starts. Paste it there.
+  /key  /provider gpt|claude  /model NAME
   /skills  /agents  /clear  /help  /quit
 """
 
@@ -226,15 +227,32 @@ def execute(parsed: dict) -> int:
     return 0
 
 
+def _read_key(settings):
+    """Ask for the key in this chat. Enter skips. The key is not shown or printed."""
+    print("Paste your API key here. It stays hidden. Press Enter to skip.")
+    secret = getpass.getpass("key: ")
+    if not secret.strip():
+        return settings
+    save_key(settings.provider, secret.strip())
+    chosen_model = settings.model
+    settings = load_settings(chosen_model, settings.provider)
+    print("Saved.")
+    return settings
+
+
 def session() -> int:
     settings = load_settings()
+    print("gpview")
+    if not settings.ready:
+        try:
+            settings = _read_key(settings)
+        except (EOFError, KeyboardInterrupt):
+            print()
     print(setup_hint(settings))
-    print("Describe the analysis in ordinary language. /provider  /key  /model  /skills  /agents  /clear  /help  /quit")
     messages = [{"role": "system", "content": system_prompt()}]
     while True:
         try:
-            label = settings.model if settings.ready else "no model"
-            line = input(f"gpview ({label})> ")
+            line = input("gpview> ")
         except EOFError:
             print()
             return 0
@@ -257,7 +275,7 @@ def session() -> int:
             continue
         if command == "/clear":
             messages[:] = [{"role": "system", "content": system_prompt()}]
-            print("Started a new conversation.")
+            print("Cleared.")
             continue
         if command == "/model" or command.startswith("/model "):
             chosen = command[6:].strip()
@@ -268,32 +286,40 @@ def session() -> int:
         if command == "/provider" or command.startswith("/provider "):
             chosen = command[len("/provider"):].strip()
             if not chosen:
-                print(setup_hint(settings))
+                print("gpt or claude")
                 continue
             try:
                 settings = load_settings(provider=chosen)
             except ValueError as exc:
                 print(f"gpview: {exc}", file=sys.stderr)
                 continue
+            if not settings.ready:
+                try:
+                    settings = _read_key(settings)
+                except (EOFError, KeyboardInterrupt):
+                    print()
             print(setup_hint(settings))
             continue
         if command == "/key" or command.startswith("/key "):
-            chosen = command[len("/key"):].strip() or settings.provider
-            secret = getpass.getpass(f"{chosen} API key: ")
-            if not secret.strip():
-                print("No key was saved.")
-                continue
+            chosen = command[len("/key"):].strip()
+            if chosen and chosen != settings.provider:
+                try:
+                    settings = load_settings(provider=chosen)
+                except ValueError as exc:
+                    print(f"gpview: {exc}", file=sys.stderr)
+                    continue
             try:
-                save_key(chosen, secret.strip())
-                settings = load_settings(provider=chosen)
+                settings = _read_key(settings)
             except ValueError as exc:
                 print(f"gpview: {exc}", file=sys.stderr)
                 continue
-            print(f"Saved the {chosen} key on this computer.")
+            except (EOFError, KeyboardInterrupt):
+                print()
+                continue
             print(setup_hint(settings))
             continue
         if not settings.ready:
-            print(setup_hint(settings))
+            print("No key yet. /key adds it here.")
             continue
         try:
             _run_chat(parse_request(command), settings, messages)

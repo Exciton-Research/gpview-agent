@@ -35,7 +35,7 @@ gpview "square this orbital cube" orbital.cube --output density.cube
 gpview "Mayer bond order" alpha.txt overlap.txt --blocks 2,2,5
 ```
 
-Inside the chat, talk the same way. A word that names a file is an input. The model uses bash to look at this computer: the working directory persists, and there is no graphical desktop. `/provider`, `/key`, `/model`, `/skills`, `/agents`, `/clear`, `/help`, and `/quit` are the session commands. Until a key is connected, a one-shot request falls back to keyword routing.
+Inside the chat, talk the same way. A word that names a file is an input. When no key is saved, the chat asks you to paste one. Input stays hidden. `/key`, `/provider`, and `/model` change it later. The model uses bash to look at this computer: the working directory persists, and there is no graphical desktop. Until a key is connected, a one-shot request falls back to keyword routing.
 
 Python 3.9 or later is enough. The tools use the standard library. `python3 -m gpview_agent` is the same program.
 

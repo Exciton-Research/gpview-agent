@@ -332,23 +332,5 @@ def model_complete(settings: Settings):
 
 
 def setup_hint(settings: Settings) -> str:
-    gpt_key = "key set" if load_settings(provider="gpt").api_key else "no key"
-    claude_key = "key set" if load_settings(provider="claude").api_key else "no key"
-    lines = [
-        "GPView — wave function analysis and visualization",
-        f"Provider: {settings.provider}   model: {settings.model or '(none)'}",
-        f"GPT {gpt_key}    Claude {claude_key}",
-        "The computer is bash on this Linux or Mac machine.",
-    ]
-    if settings.ready:
-        return "\n".join(lines)
-    lines.extend(
-        [
-            "Add your own key. gpview does not ship with one.",
-            "  gpview --add-key gpt",
-            "  gpview --add-key claude",
-            "Or export OPENAI_API_KEY or ANTHROPIC_API_KEY.",
-            "Then /provider gpt or /provider claude, and /model NAME to change the model.",
-        ]
-    )
-    return "\n".join(lines)
+    state = "ready" if settings.ready else "no key"
+    return f"{settings.provider}  {settings.model}  {state}"

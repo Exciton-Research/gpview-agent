@@ -296,6 +296,9 @@ class AgentTests(unittest.TestCase):
         self.assertEqual(settings.model, "other-model")
         self.assertEqual(settings.provider, "gpt")
         self.assertNotIn("secret", settings.base_url)
+        from gpview_agent.chat import setup_hint
+
+        self.assertEqual(setup_hint(settings), "gpt  other-model  ready")
 
     def test_bash_keeps_the_working_directory(self):
         from gpview_agent.tools.computer import bash
