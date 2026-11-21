@@ -437,6 +437,15 @@ class AgentTests(unittest.TestCase):
         self.assertEqual(matching_commands("/mod")[0][0], "/model")
         self.assertTrue(any(name == "/wavefunction" for name, _text in matching_commands("/wave")))
         self.assertEqual(classify_intent("how to analyze wavefunction", []), "answer")
+        self.assertEqual(classify_intent("run NAMD on this trajectory", ["job.xyz"]), "answer")
+        self.assertEqual(classify_intent("start the NA-ESMD", []), "answer")
+        from gpview_agent.loop import plan
+        from gpview_agent.registry import ToolError
+        from gpview_agent.tools.computer import bash
+
+        self.assertEqual(plan("run NA-ESMD", ["traj.xyz"], {}), [])
+        with self.assertRaises(ToolError):
+            bash({"command": "namd2 job.conf"})
         self.assertEqual(classify_intent("plan the cube work", []), "plan")
         self.assertEqual(classify_intent("square this cube", ["orbital.cube"]), "act")
         self.assertEqual(classify_intent("retry that", []), "fix")

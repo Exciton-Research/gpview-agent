@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
-from gpview_agent.router import route, wants_examples
+from gpview_agent.router import excluded_dynamics, route, wants_examples
 
 
 def classify_intent(message: str, paths: list[str], failed: bool = False) -> str:
     """Return answer, plan, act, or fix."""
+    if excluded_dynamics(message):
+        return "answer"
     text = message.lower().strip()
     if failed or any(word in text for word in ("fix", "failed", "error", "retry", "wrong")):
         return "fix"

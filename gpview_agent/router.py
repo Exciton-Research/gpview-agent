@@ -40,6 +40,13 @@ SPECIALISTS = {
 }
 
 
+def excluded_dynamics(message: str) -> bool:
+    """NAMD and NA-ESMD are not part of this program."""
+    text = " ".join(message.lower().replace("_", " ").split())
+    folded = text.replace("-", " ")
+    return "na esmd" in folded or "naesmd" in text or " namd" in f" {folded} "
+
+
 def wants_examples(message: str) -> bool:
     """True when the person wants a sample molecule and did not give a file."""
     text = " ".join(message.lower().split())

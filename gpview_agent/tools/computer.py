@@ -16,6 +16,9 @@ def bash(arguments: dict) -> dict:
     command = str(arguments.get("command", "")).strip()
     if not command:
         raise ToolError("command is empty")
+    folded = " ".join(command.lower().replace("_", " ").replace("-", " ").split())
+    if "na esmd" in folded or "naesmd" in command.lower() or " namd" in f" {folded} ":
+        raise ToolError("NAMD and NA-ESMD are not part of GPView")
     if arguments.get("cwd"):
         requested = Path(str(arguments["cwd"])).expanduser()
         if not requested.is_dir():

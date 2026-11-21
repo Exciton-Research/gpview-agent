@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from gpview_agent.registry import registry
-from gpview_agent.router import SPECIALISTS, route
+from gpview_agent.router import SPECIALISTS, excluded_dynamics, route
 from gpview_agent.skills_loader import load_skills, steps_of
 
 import gpview_agent.tools.computer  # noqa: F401
@@ -39,6 +39,8 @@ def _spin_job(stem: str, text: str) -> str | None:
 
 def plan(message: str, paths: list[str], options: dict) -> list[tuple[str, dict]]:
     text = message.lower()
+    if excluded_dynamics(text):
+        return []
     skill = options.get("skill")
     calls: list[tuple[str, dict]] = []
     if skill == "molecule-examples":
