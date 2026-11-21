@@ -10,7 +10,7 @@ SPECIALISTS = {
     "structure": {
         "title": "Structure agent",
         "purpose": "Read coordinates and open a browser page with 2D and 3D molecule views.",
-        "skills": ["display-structure", "molecule-view", "molecule-examples"],
+        "skills": ["gaussian-job", "display-structure", "molecule-view", "molecule-examples"],
     },
     "animation": {
         "title": "Animation agent",
@@ -116,4 +116,8 @@ def route(message: str, paths: list[str]) -> tuple[str, str]:
         if "pair" in text or "homo" in text or "both cubes" in text:
             return "cube", "cube-pair"
         return "cube", "cube-single"
+    from gpview_agent.tools.gaussian import wants_gaussian_job
+
+    if wants_gaussian_job(text) and "cube" not in text:
+        return "structure", "gaussian-job"
     return "structure", "display-structure"

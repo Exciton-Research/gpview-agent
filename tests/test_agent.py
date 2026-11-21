@@ -422,10 +422,12 @@ class AgentTests(unittest.TestCase):
         )
         self.assertIn("/model", "\n".join(menu))
         self.assertIn("choose the model", "\n".join(menu))
-        from gpview_agent.screen import ENTER_SCREEN, transcript_window
+        from gpview_agent.screen import ENTER_SCREEN, _sequences, transcript_window
 
+        self.assertIn("1007", ENTER_SCREEN)
         self.assertNotIn("1000", ENTER_SCREEN)
         self.assertNotIn("1006", ENTER_SCREEN)
+        self.assertEqual(_sequences("\x1b[A\x1b[A\x1b[B"), ["\x1b[A", "\x1b[A", "\x1b[B"])
 
         long = "alpha " * 30
         window, offset = transcript_window([long, "END"], width=20, height=3, scroll=0)
@@ -858,12 +860,25 @@ class AgentTests(unittest.TestCase):
         from gpview_agent.tools.gaussian import job_arguments, wants_gaussian_job
         from gpview_agent.workspace import prepare, reset
 
+        from gpview_agent.router import route
+        from gpview_agent.__main__ import _agent_brief
+
         phrase = "can you create a h2o opt gausian"
         self.assertEqual(classify_intent(phrase, []), "act")
+        self.assertEqual(classify_intent("how do I create a gaussian input", []), "answer")
+        self.assertEqual(route(phrase, []), ("structure", "gaussian-job"))
+        self.assertEqual(route("show me an example of gaussian opt input", []), ("structure", "display-structure"))
+        brief = _agent_brief("structure", "gaussian-job")
+        self.assertIn("gaussian_job", brief)
+        self.assertNotIn("classify_file", brief)
         self.assertTrue(wants_gaussian_job(phrase))
         self.assertFalse(wants_gaussian_job("how does a gaussian optimization work"))
+        self.assertIsNone(job_arguments("create a waterfall gaussian"))
         spec = job_arguments(phrase)
         self.assertEqual(spec["name"], "h2o_opt")
+        self.assertEqual(spec["route"], "#p B3LYP/6-31G(d) Opt")
+        hf = job_arguments("create a hf sto-3g water")
+        self.assertEqual(hf["route"], "#p HF/STO-3G Opt")
         self.assertEqual(plan(phrase, [], {}), [("gaussian_job", spec)])
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp)
@@ -882,14 +897,30 @@ class AgentTests(unittest.TestCase):
                 self.assertEqual(log.read_text(), "g16: command not found\n")
             self.assertEqual(result["input"], str(gjf))
             self.assertEqual(result["log"], str(log))
+            self.assertNotIn("error", result)
+            existing = folder / "experiments" / "kept.gjf"
+            existing.write_text("#p HF/STO-3G SP\n\nkept\n\n0 1\nH 0.0 0.0 0.0\n\n")
+            original = existing.read_text()
+            try:
+                prepare(folder)
+                kept = registry.call("gaussian_job", {"name": "kept", "path": str(existing)})
+            finally:
+                reset()
+            self.assertEqual(existing.read_text(), original)
+            self.assertTrue(kept["ok"])
+            self.assertTrue((folder / "logs" / "kept.log").is_file())
 
     def test_gateway_service_restarts_and_the_readme_is_current(self):
         from gpview_agent.gateway import launchd_plist, systemd_unit
 
         unit = systemd_unit(["/usr/bin/gpview", "gateway", "run"], "/home/tshi/gpview")
         self.assertIn("Restart=on-failure", unit)
+        self.assertIn("RestartPreventExitStatus=2", unit)
+        self.assertIn("StartLimitBurst=5", unit)
         self.assertIn("ExecStart=/usr/bin/gpview gateway run", unit)
         self.assertIn("WorkingDirectory=/home/tshi/gpview", unit)
+        spaced = systemd_unit(["/usr/bin/gpview", "gateway", "run"], "/home/tshi/my jobs")
+        self.assertIn('WorkingDirectory="/home/tshi/my jobs"', spaced)
         self.assertNotIn("xoxb-", unit)
         plist = launchd_plist(["/usr/bin/gpview", "gateway", "run"], "/home/tshi/gpview")
         self.assertIn("<key>KeepAlive</key>", plist)
@@ -899,6 +930,28 @@ class AgentTests(unittest.TestCase):
         self.assertNotIn("are not converted", readme)
         self.assertIn("unrestricted", readme)
         self.assertIn("NAMD and NA-ESMD are not part of GPView", readme)
+        from gpview_agent.commands import command_reply
+        from gpview_agent.gateway import _pong, read_frame
+        from gpview_agent.screen import ENTER_SCREEN
+
+        self.assertIsNone(command_reply("create a water gaussian opt"))
+        self.assertIsNone(command_reply("/home/tshi/water.fchk"))
+        gateway_reply = command_reply("/gateway")
+        self.assertIn("GPView gateway", gateway_reply)
+        self.assertNotIn("xoxb-", gateway_reply)
+        self.assertIn("Unknown command", command_reply("/notacommand"))
+        self.assertIn("\033[?1007h", ENTER_SCREEN)
+        self.assertNotIn("\033[?1000h", ENTER_SCREEN)
+
+        payload = b"p" * 200
+        encoded = _pong(payload)
+
+        def read(count: int, pending={"buf": encoded}) -> bytes:
+            out = pending["buf"][:count]
+            pending["buf"] = pending["buf"][count:]
+            return out
+
+        self.assertEqual(read_frame(read), (0xA, payload))
 
 
 def _write_fchk(path: Path, nbasis: int, contraction: float = 1.0, ci=(1.0,), scf=(0.0,)) -> None:

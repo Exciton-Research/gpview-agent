@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from gpview_agent.router import excluded_dynamics, route, wants_examples
+from gpview_agent.tools.gaussian import explains_gaussian, wants_gaussian_job
 
 
 def classify_intent(message: str, paths: list[str], failed: bool = False) -> str:
@@ -30,6 +31,10 @@ def classify_intent(message: str, paths: list[str], failed: bool = False) -> str
         return "fix"
     if text.startswith(("plan ", "plan the", "what should", "which steps", "workflow")) or " plan " in f" {text} ":
         return "plan"
+    if explains_gaussian(text):
+        return "answer"
+    if wants_gaussian_job(text):
+        return "act"
     if wants_examples(text):
         return "act"
     asks = text.startswith(("how", "what", "why", "explain", "tell me", "describe", "what's", "whats"))

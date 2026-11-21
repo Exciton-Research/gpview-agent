@@ -130,20 +130,16 @@ def _tool_text(name: str, result: dict) -> str:
 
 
 def _agent_brief(agent: str, skill_name: str | None = None) -> str:
+    """The one skill this request uses. The other skills stay out of the reply."""
     spec = SPECIALISTS.get(agent)
     if spec is None:
         return ""
-    lines = [spec["purpose"]]
     skills = load_skills()
-    names = list(spec["skills"])
-    if skill_name in names:
-        names = [skill_name] + [name for name in names if name != skill_name]
-    for name in names:
-        skill = skills.get(name)
-        if skill is None:
-            continue
-        lines.append(skill["description"])
-        lines.extend(steps_of(skill["body"])[:4])
+    skill = skills.get(skill_name or "")
+    if skill is None:
+        return spec["purpose"]
+    lines = [skill["description"]]
+    lines.extend(steps_of(skill["body"])[:4])
     return "\n".join(lines)
 
 
@@ -165,10 +161,10 @@ def _run_chat(parsed: dict, settings, messages: list[dict], write=print, intent:
         text += "\n" + brief
     ran_examples = False
     ran_job = False
-    if intent in {"act", "fix"} and not parsed["paths"]:
-        from gpview_agent.tools.gaussian import job_arguments, wants_gaussian_job
+    if intent in {"act", "fix"}:
+        from gpview_agent.tools.gaussian import job_for_message
 
-        spec = job_arguments(parsed["message"]) if wants_gaussian_job(parsed["message"]) else None
+        spec = job_for_message(parsed["message"], parsed["paths"])
         if spec:
             from gpview_agent.registry import registry
 
@@ -559,6 +555,9 @@ def session() -> int:
                 except (EOFError, KeyboardInterrupt):
                     continue
                 say(setup_hint(settings))
+                continue
+            if command.startswith("/") and command.split()[0].count("/") == 1:
+                say("Unknown command. Type / to list commands, or ? for help.")
                 continue
             if not settings.ready:
                 say("Use /model to choose a model.")

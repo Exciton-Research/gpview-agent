@@ -32,3 +32,23 @@ def matching_commands(typed: str) -> list[tuple[str, str]]:
         return []
     needle = typed.lower()
     return [item for item in all_commands() if item[0].startswith(needle)]
+
+
+def command_reply(text: str) -> str | None:
+    """A slash command from Slack or the inbox. None means it is a normal request."""
+    raw = " ".join(text.strip().split())
+    if not raw:
+        return None
+    head = raw.split()[0]
+    if head.count("/") > 1:
+        return None
+    if head == "/gateway":
+        from gpview_agent.gateway import status_text
+
+        return status_text()
+    known = {name for name, _purpose in all_commands()} | {"/help", "/?", "/provider", "/clear"}
+    if raw in {"?", "help"} or head in known:
+        return "That command is for the gpview terminal. /gateway shows the gateway status."
+    if head.startswith("/") and head[1:].replace("-", "").isidentifier():
+        return "Unknown command. In the terminal, type / to see the list."
+    return None

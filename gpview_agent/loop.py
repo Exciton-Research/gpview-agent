@@ -50,13 +50,13 @@ def plan(message: str, paths: list[str], options: dict) -> list[tuple[str, dict]
             arguments["output"] = options["output"]
         calls.append(("show_examples", arguments))
         return calls
-    if not paths:
-        from gpview_agent.tools.gaussian import job_arguments, wants_gaussian_job
+    from gpview_agent.tools.gaussian import job_for_message
 
-        if wants_gaussian_job(text):
-            spec = job_arguments(message)
-            if spec:
-                calls.append(("gaussian_job", spec))
+    spec = job_for_message(message, paths)
+    if spec:
+        calls.append(("gaussian_job", spec))
+        return calls
+    if not paths:
         return calls
     first = paths[0]
     second = paths[1] if len(paths) > 1 else options.get("other")

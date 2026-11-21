@@ -19,10 +19,10 @@ MARK = (
     "      ····            ····",
 )
 TAGLINE = "wave function analysis and visualization"
-# The alternate screen is ours. Mouse tracking is left off so a drag selects text and the terminal can copy it.
-# Page Up, Page Down, and the arrow keys scroll. The wheel stays with the terminal.
-ENTER_SCREEN = "\033[?1049h\033[2J\033[H"
-EXIT_SCREEN = "\033[?25h\033[?1049l"
+# The alternate screen is ours. Mouse tracking stays off so a drag selects text and the terminal can copy it.
+# Alternate scroll turns the wheel into arrow keys. Page Up, Page Down, and those arrows scroll the conversation.
+ENTER_SCREEN = "\033[?1049h\033[?1007h\033[2J\033[H"
+EXIT_SCREEN = "\033[?25h\033[?1007l\033[?1049l"
 
 
 def short_directory(path: Path | None = None) -> str:
@@ -213,48 +213,48 @@ class SessionView:
             if selected < 0:
                 selected = 0
             self.draw(settings, buffer, menu, selected)
-            chunk = _read_chunk()
-            if chunk.startswith("\x1b"):
-                if chunk == "\x1b":
-                    buffer = ""
+            for chunk in _sequences(_read_chunk()):
+                if chunk.startswith("\x1b"):
+                    if chunk == "\x1b":
+                        buffer = ""
+                        selected = 0
+                        continue
+                    if _scroll_key(chunk) == "up" or (chunk in {"\x1b[A", "\x1bOA"} and not menu and buffer == ""):
+                        self.scroll += 1 if chunk in {"\x1b[A", "\x1bOA"} else max(1, size_page(settings))
+                        continue
+                    if _scroll_key(chunk) == "down" or (chunk in {"\x1b[B", "\x1bOB"} and not menu and buffer == ""):
+                        self.scroll = max(0, self.scroll - (1 if chunk in {"\x1b[B", "\x1bOB"} else max(1, size_page(settings))))
+                        continue
+                if chunk in {"\x1b[A", "\x1bOA"} and menu:
+                    selected = max(0, selected - 1)
+                    continue
+                if chunk in {"\x1b[B", "\x1bOB"} and menu:
+                    selected = min(len(menu) - 1, selected + 1)
+                    continue
+                if chunk.startswith("\x1b"):
+                    continue
+                if chunk in {"\x03"}:
+                    raise KeyboardInterrupt
+                if chunk in {"\x04"}:
+                    raise EOFError
+                if chunk in {"\r", "\n"}:
+                    if menu and " " not in buffer:
+                        return menu[selected][0]
+                    return buffer
+                if chunk == "\t" and menu:
+                    buffer = menu[selected][0]
                     selected = 0
                     continue
-                if _scroll_key(chunk) == "up" or (chunk in {"\x1b[A", "\x1bOA"} and not menu and buffer == ""):
-                    self.scroll += 1 if chunk in {"\x1b[A", "\x1bOA"} else max(1, size_page(settings))
+                if chunk in {"\x7f", "\x08"}:
+                    buffer = buffer[:-1]
+                    selected = 0
                     continue
-                if _scroll_key(chunk) == "down" or (chunk in {"\x1b[B", "\x1bOB"} and not menu and buffer == ""):
-                    self.scroll = max(0, self.scroll - (1 if chunk in {"\x1b[B", "\x1bOB"} else max(1, size_page(settings))))
-                    continue
-            if chunk in {"\x1b[A", "\x1bOA"} and menu:
-                selected = max(0, selected - 1)
-                continue
-            if chunk in {"\x1b[B", "\x1bOB"} and menu:
-                selected = min(len(menu) - 1, selected + 1)
-                continue
-            if chunk.startswith("\x1b"):
-                continue
-            if chunk in {"\x03"}:
-                raise KeyboardInterrupt
-            if chunk in {"\x04"}:
-                raise EOFError
-            if chunk in {"\r", "\n"}:
-                if menu and " " not in buffer:
-                    return menu[selected][0]
-                return buffer
-            if chunk == "\t" and menu:
-                buffer = menu[selected][0]
-                selected = 0
-                continue
-            if chunk in {"\x7f", "\x08"}:
-                buffer = buffer[:-1]
-                selected = 0
-                continue
-            if buffer == "" and chunk == "?":
-                return "?"
-            typed = "".join(ch for ch in chunk if ch.isprintable())
-            if typed:
-                buffer += typed
-                selected = 0
+                if buffer == "" and chunk == "?":
+                    return "?"
+                typed = "".join(ch for ch in chunk if ch.isprintable())
+                if typed:
+                    buffer += typed
+                    selected = 0
 
     def confirm(self, settings, question: str) -> bool:
         """Ask before an operation outside the current folder or a global command."""
@@ -301,6 +301,23 @@ class SessionView:
 def size_page(settings) -> int:
     height = shutil.get_terminal_size(fallback=(80, 24)).lines
     return max(1, height - 6)
+
+
+def _sequences(chunk: str) -> list[str]:
+    """Split a read that contains several keys. A wheel tick often arrives as more than one arrow."""
+    if "\x1b" not in chunk:
+        return [chunk]
+    parts: list[str] = []
+    current = ""
+    for char in chunk:
+        if char == "\x1b" and current:
+            parts.append(current)
+            current = char
+        else:
+            current += char
+    if current:
+        parts.append(current)
+    return parts
 
 
 def _scroll_key(chunk: str) -> str:

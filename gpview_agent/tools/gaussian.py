@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -18,47 +19,117 @@ _ALIASES = (
     ("formaldehyde", "formaldehyde"),
     ("benzene", "benzene"),
 )
+_OPT_WORDS = {"opt", "optimization", "optimisation", "optimise", "optimize"}
+_FREQ_WORDS = {"freq", "frequency", "frequencies"}
+_QUESTION = ("how", "what", "why", "explain", "tell me", "describe", "what's", "whats")
+_METHODS = (
+    ("wb97xd", "wB97XD"),
+    ("wb97x", "wB97X"),
+    ("cam-b3lyp", "CAM-B3LYP"),
+    ("b3lyp", "B3LYP"),
+    ("m06-2x", "M06-2X"),
+    ("m062x", "M06-2X"),
+    ("pbe0", "PBE0"),
+    ("mp2", "MP2"),
+    ("hf", "HF"),
+)
+_BASES = (
+    ("6-311++g(d,p)", "6-311++G(d,p)"),
+    ("6-311+g(d,p)", "6-311+G(d,p)"),
+    ("6-311g(d,p)", "6-311G(d,p)"),
+    ("6-31+g(d,p)", "6-31+G(d,p)"),
+    ("6-31+g(d)", "6-31+G(d)"),
+    ("6-31g(d,p)", "6-31G(d,p)"),
+    ("6-31g(d)", "6-31G(d)"),
+    ("6-31g*", "6-31G*"),
+    ("cc-pvtz", "cc-pVTZ"),
+    ("cc-pvdz", "cc-pVDZ"),
+    ("def2-svp", "def2-SVP"),
+    ("sto-3g", "STO-3G"),
+)
 _EXAMPLES = Path(__file__).resolve().parent.parent / "examples"
+_STEM = re.compile(r"^[A-Za-z0-9_-]+$")
+
+
+def _tokens(message: str) -> set[str]:
+    return set(re.findall(r"[a-z0-9]+", message.lower()))
+
+
+def _folded(message: str) -> str:
+    return " ".join(message.lower().replace("-", " ").split())
+
+
+def explains_gaussian(message: str) -> bool:
+    """A question about Gaussian, not a request to write or run a job."""
+    text = _folded(message)
+    if not text.startswith(_QUESTION):
+        return False
+    tokens = _tokens(message)
+    return bool(tokens & {"gaussian", "gausian", "gauss", "gjf", "g16", "g09"}) or "gaussian" in text or "gausian" in text
 
 
 def wants_gaussian_job(message: str) -> bool:
-    text = " ".join(message.lower().replace("-", " ").split())
-    if not any(word in text for word in ("gaussian", "gausian", "g16", "g09", "gjf")):
+    if explains_gaussian(message):
         return False
-    words = set(text.split())
-    return bool(words & {"create", "write", "run", "make", "save", "generate", "build"})
+    text = _folded(message)
+    tokens = _tokens(message)
+    if tokens & {"example", "examples"}:
+        return False
+    mentioned = bool(tokens & {"gaussian", "gausian", "gauss", "gjf", "g16", "g09"}) or "gaussian" in text or "gausian" in text
+    if not mentioned:
+        return False
+    return bool(tokens & {"create", "write", "run", "make", "save", "generate", "build", "opt", "optimize", "optimise", "optimization", "optimisation"})
+
+
+def job_for_message(message: str, paths: list[str] | None = None) -> dict | None:
+    """The gaussian_job arguments for this request, or None when it is not a job."""
+    paths = list(paths or [])
+    gjfs = [path for path in paths if str(path).lower().endswith(".gjf")]
+    tokens = _tokens(message)
+    if gjfs and (wants_gaussian_job(message) or tokens & ({"run"} | _OPT_WORDS | _FREQ_WORDS)):
+        source = Path(gjfs[0])
+        return {"name": source.stem, "path": str(source)}
+    if paths or not wants_gaussian_job(message):
+        return None
+    return job_arguments(message)
 
 
 def job_arguments(message: str) -> dict | None:
     """Arguments for a built-in molecule. None when the geometry is not one of those."""
-    text = " ".join(message.lower().replace("-", " ").split())
-    words = set(text.split())
-    molecule = next((name for alias, name in _ALIASES if alias in words or alias in text), None)
+    tokens = _tokens(message)
+    molecule = next((name for alias, name in _ALIASES if alias in tokens), None)
     if molecule is None:
         return None
-    if "h2o" in words or "h2o" in text:
-        stem = "h2o"
-    else:
-        stem = molecule
-    if "opt" in words and not stem.endswith("_opt"):
+    stem = "h2o" if "h2o" in tokens else molecule
+    if tokens & _OPT_WORDS and not stem.endswith("_opt"):
         stem += "_opt"
-    route = _route(words)
+    route = _route(message, tokens)
     title = f"{molecule} geometry optimization" if "Opt" in route else molecule
     return {"name": stem, "molecule": molecule, "route": route, "title": title}
 
 
-def _route(words: set[str]) -> str:
-    method = "HF/6-31G(d)" if "hf" in words or "hartree" in words else "B3LYP/6-31G(d)"
-    if "sp" in words or "energy" in words:
+def _route(message: str, tokens: set[str]) -> str:
+    compact = re.sub(r"\s+", "", message.lower())
+    method = "B3LYP"
+    for needle, label in _METHODS:
+        if needle in tokens or (len(needle) > 2 and needle in compact):
+            method = label
+            break
+    basis = "6-31G(d)"
+    for needle, label in _BASES:
+        if needle in compact:
+            basis = label
+            break
+    if tokens & {"sp", "singlepoint"} or "single point" in _folded(message):
         task = "SP"
     else:
         parts = []
-        if "opt" in words or "optimization" in words or "optimise" in words or "optimize" in words:
+        if tokens & _OPT_WORDS:
             parts.append("Opt")
-        if "freq" in words or "frequency" in words or "frequencies" in words:
+        if tokens & _FREQ_WORDS:
             parts.append("Freq")
         task = " ".join(parts) or "Opt"
-    return f"#p {method} {task}"
+    return f"#p {method}/{basis} {task}"
 
 
 def _geometry(molecule: str) -> str:
@@ -87,11 +158,77 @@ def _folders() -> tuple[Path, Path]:
     return experiments, logs
 
 
+def _stem(value: str) -> str:
+    stem = value.strip().replace(" ", "_")
+    if not stem or _STEM.fullmatch(stem) is None:
+        raise ToolError("name must be a short file stem such as h2o_opt")
+    return stem
+
+
+def _collect_log(completed: subprocess.CompletedProcess, produced: list[Path], log: Path) -> str:
+    chunks = [completed.stdout or "", completed.stderr or ""]
+    for path in produced:
+        if path.is_file() and path.resolve() != log.resolve():
+            chunks.append(path.read_text())
+            path.unlink()
+    body = "".join(chunks).strip()
+    if not body:
+        body = f"Gaussian exited with status {completed.returncode}"
+    return body + "\n"
+
+
+def _run_program(executable: str, gjf: Path, log: Path, workspace: Path) -> dict:
+    try:
+        argument = str(gjf.relative_to(workspace))
+    except ValueError:
+        argument = str(gjf)
+    produced = [workspace / f"{gjf.stem}.log", gjf.with_suffix(".log")]
+    before = {path: path.stat().st_mtime_ns for path in produced if path.is_file()}
+    try:
+        completed = subprocess.run(
+            [executable, argument],
+            text=True,
+            capture_output=True,
+            timeout=120,
+            cwd=workspace,
+        )
+    except subprocess.TimeoutExpired as exc:
+        partial = f"{exc.stdout or ''}{exc.stderr or ''}".strip()
+        log.write_text((partial + "\n") if partial else "the Gaussian run was stopped after 120s\n")
+        return ok({"input": str(gjf), "log": str(log), "ran": False, "detail": "Gaussian timed out after 120s"})
+    fresh = [path for path in produced if path.is_file() and before.get(path) != path.stat().st_mtime_ns]
+    log.write_text(_collect_log(completed, fresh, log))
+    ran = completed.returncode == 0
+    payload = {"input": str(gjf), "log": str(log), "ran": ran, "code": completed.returncode}
+    if not ran:
+        payload["detail"] = f"Gaussian exited with status {completed.returncode}. The log is {log.name}."
+    return ok(payload)
+
+
 def gaussian_job(arguments: dict) -> dict:
     """Write experiments/<name>.gjf, run g16 or g09, and always leave logs/<name>.log."""
-    stem = str(arguments.get("name") or "").strip().replace(" ", "_")
-    if not stem or any(char not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-" for char in stem):
-        raise ToolError("name must be a short file stem such as h2o_opt")
+    source = str(arguments.get("path") or arguments.get("input") or "").strip()
+    experiments, logs = _folders()
+    workspace = experiments.parent
+    if source:
+        gjf = Path(source).expanduser()
+        if not gjf.is_file():
+            raise ToolError(f"no Gaussian input at {gjf}")
+        stem = _stem(str(arguments.get("name") or gjf.stem))
+        log = logs / f"{stem}.log"
+        executable = shutil.which("g16") or shutil.which("g09")
+        if executable is None:
+            log.write_text("g16: command not found\n")
+            return ok(
+                {
+                    "input": str(gjf),
+                    "log": str(log),
+                    "ran": False,
+                    "detail": "Gaussian is not installed. The input was left in place and the log records that.",
+                }
+            )
+        return _run_program(executable, gjf, log, workspace)
+    stem = _stem(str(arguments.get("name") or ""))
     geometry = str(arguments.get("geometry") or "").strip()
     if not geometry:
         molecule = str(arguments.get("molecule") or "").lower()
@@ -105,7 +242,6 @@ def gaussian_job(arguments: dict) -> dict:
     title = str(arguments.get("title") or stem).strip() or stem
     charge = int(arguments.get("charge", 0))
     multiplicity = int(arguments.get("multiplicity", 1))
-    experiments, logs = _folders()
     gjf = experiments / f"{stem}.gjf"
     log = logs / f"{stem}.log"
     text = "\n".join(
@@ -129,36 +265,24 @@ def gaussian_job(arguments: dict) -> dict:
                 "input": str(gjf),
                 "log": str(log),
                 "ran": False,
-                "error": "Gaussian is not installed. The input was written and the log records that.",
+                "detail": "Gaussian is not installed. The input was written and the log records that.",
             }
         )
-    try:
-        completed = subprocess.run(
-            [executable],
-            input=text,
-            text=True,
-            capture_output=True,
-            timeout=120,
-            cwd=gjf.parent.parent,
-        )
-    except subprocess.TimeoutExpired:
-        log.write_text("the Gaussian run was stopped after 120s\n")
-        return ok({"input": str(gjf), "log": str(log), "ran": False, "error": "Gaussian timed out"})
-    log.write_text(completed.stdout + completed.stderr)
-    return ok({"input": str(gjf), "log": str(log), "ran": completed.returncode == 0, "code": completed.returncode})
+    return _run_program(executable, gjf, log, workspace)
 
 
 def _register() -> None:
     registry.register(
         "gaussian_job",
         "structure",
-        "Write a Gaussian input in experiments/ and run it. The output always goes to logs/<name>.log, including when Gaussian is not installed. Use this instead of telling the person to save or run the file.",
+        "Write a Gaussian input in experiments/ and run it. The output always goes to logs/<name>.log, including when Gaussian is not installed. Use this instead of telling the person to save or run the file. Pass path to run an existing gjf without rewriting it.",
         {
             "type": "object",
             "properties": {
                 "name": {"type": "string", "description": "File stem, for example h2o_opt."},
                 "molecule": {"type": "string", "description": "Built-in geometry: water, ammonia, methane, formaldehyde, or benzene."},
                 "geometry": {"type": "string", "description": "Atom lines, symbol x y z in angstroms, when the molecule is not built in."},
+                "path": {"type": "string", "description": "An existing gjf to run without rewriting."},
                 "route": {"type": "string"},
                 "title": {"type": "string"},
                 "charge": {"type": "integer"},

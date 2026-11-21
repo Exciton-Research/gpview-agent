@@ -61,10 +61,9 @@ The service works in the folder where you run install.
 """
 
 
-def encode_frame(text: str) -> bytes:
-    """One masked client text frame."""
-    payload = text.encode()
-    header = bytearray([0x81])
+def _client_frame(opcode: int, payload: bytes) -> bytes:
+    """One masked client frame. Payloads of 126 bytes or more use the extended length."""
+    header = bytearray([0x80 | (opcode & 0x0F)])
     length = len(payload)
     if length < 126:
         header.append(0x80 | length)
@@ -78,6 +77,11 @@ def encode_frame(text: str) -> bytes:
     header += mask
     masked = bytes(byte ^ mask[index % 4] for index, byte in enumerate(payload))
     return bytes(header) + masked
+
+
+def encode_frame(text: str) -> bytes:
+    """One masked client text frame."""
+    return _client_frame(0x1, text.encode())
 
 
 def read_frame(read) -> tuple[int, bytes]:
@@ -308,7 +312,14 @@ def serve_inbox(answer, token: str, host: str = "127.0.0.1", port: int = 8766) -
             if not _authorized(self.headers.get("Authorization", ""), token):
                 self._send(401, {"ok": False, "error": "unauthorized"})
                 return
-            length = int(self.headers.get("Content-Length", "0") or 0)
+            try:
+                length = int(self.headers.get("Content-Length", "0") or 0)
+            except ValueError:
+                self._send(400, {"ok": False, "error": "the body is not json"})
+                return
+            if length < 0 or length > 100_000:
+                self._send(400, {"ok": False, "error": "the message is too long"})
+                return
             try:
                 loaded = json.loads(self.rfile.read(length).decode() or "{}")
             except (UnicodeError, ValueError):
@@ -327,9 +338,13 @@ def serve_inbox(answer, token: str, host: str = "127.0.0.1", port: int = 8766) -
 
 def run_turn(sessions: dict, chat: str, text: str, settings) -> str:
     """Run one request in the conversation that belongs to this chat."""
+    from gpview_agent.commands import command_reply
     from gpview_agent.__main__ import _run_chat, parse_request
     from gpview_agent.intent import choose_agent, classify_intent
 
+    shortcut = command_reply(text)
+    if shortcut is not None:
+        return shortcut[:39000]
     history = sessions.setdefault(chat, [{"role": "system", "content": system_prompt()}])
     parsed = parse_request(text)
     intent = classify_intent(parsed["message"], parsed["paths"])
@@ -434,7 +449,13 @@ def run_slack(app_token: str, bot_token: str, answer, allowed: list[str], pause=
                     text = answer(turn["chat"], turn["text"])
                 post_slack(bot_token, slack_post_body(turn["channel"], text, turn.get("thread")))
             except (OSError, RuntimeError, urllib.error.URLError, ValueError):
-                continue
+                try:
+                    post_slack(
+                        bot_token,
+                        slack_post_body(turn["channel"], "GPView could not finish that request.", turn.get("thread")),
+                    )
+                except (OSError, RuntimeError, urllib.error.URLError, ValueError):
+                    continue
 
     threading.Thread(target=worker, name="gpview-slack", daemon=True).start()
     while True:
@@ -468,12 +489,8 @@ def run_slack(app_token: str, bot_token: str, answer, allowed: list[str], pause=
 
 
 def _pong(payload: bytes) -> bytes:
-    """Masked pong frame."""
-    header = bytearray([0x8A, 0x80 | len(payload)])
-    mask = os.urandom(4)
-    header += mask
-    masked = bytes(byte ^ mask[index % 4] for index, byte in enumerate(payload))
-    return bytes(header) + masked
+    """Masked pong frame, including a payload longer than 125 bytes."""
+    return _client_frame(0xA, payload)
 
 
 def write_manifest() -> str:
@@ -552,6 +569,13 @@ def launch_command() -> list[str]:
     return [sys.executable, "-m", "gpview_agent", "gateway", "run"]
 
 
+def _systemd_value(value: str) -> str:
+    if any(char.isspace() or char in "\"'\\" for char in value):
+        escaped = value.replace("\\", "\\\\").replace('"', '\\"')
+        return f'"{escaped}"'
+    return value
+
+
 def systemd_unit(command: list[str], folder: str) -> str:
     """A user service that restarts the gateway when it stops."""
     start = " ".join(shlex.quote(part) for part in command)
@@ -559,13 +583,16 @@ def systemd_unit(command: list[str], folder: str) -> str:
         "[Unit]\n"
         "Description=GPView gateway\n"
         "After=network-online.target\n"
+        "StartLimitIntervalSec=60\n"
+        "StartLimitBurst=5\n"
         "\n"
         "[Service]\n"
         "Type=simple\n"
-        f"WorkingDirectory={folder}\n"
+        f"WorkingDirectory={_systemd_value(folder)}\n"
         f"ExecStart={start}\n"
         "Restart=on-failure\n"
         "RestartSec=2\n"
+        "RestartPreventExitStatus=2\n"
         "\n"
         "[Install]\n"
         "WantedBy=default.target\n"
@@ -612,11 +639,15 @@ def service_status() -> str:
     systemctl = shutil.which("systemctl")
     if systemctl is None:
         return "service: unit is written, and systemctl is not available"
-    completed = subprocess.run(
-        [systemctl, "--user", "is-active", "gpview-gateway.service"],
-        capture_output=True,
-        text=True,
-    )
+    try:
+        completed = subprocess.run(
+            [systemctl, "--user", "is-active", "gpview-gateway.service"],
+            capture_output=True,
+            text=True,
+            timeout=3,
+        )
+    except subprocess.TimeoutExpired:
+        return "service: status check timed out"
     state = (completed.stdout or "").strip() or "unknown"
     return f"service: {state}"
 
