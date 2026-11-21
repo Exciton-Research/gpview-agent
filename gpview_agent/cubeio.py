@@ -49,9 +49,10 @@ def read_cube(path: str | Path) -> Cube:
         raise ValueError("expected atom count and grid origin")
     natoms_signed = int(origin_tokens[0])
     nval = int(origin_tokens[4]) if len(origin_tokens) == 5 else 1
-    if natoms_signed < 0 or nval != 1:
+    if nval != 1:
         raise ValueError("only one scalar field is supported")
-    natoms = natoms_signed
+    # GPView writes a negative atom count and one orbital-id record after the atoms.
+    natoms = abs(natoms_signed)
     origin = [number(token) for token in origin_tokens[1:4]]
     axes: list[tuple[int, list[float]]] = []
     for index in range(3):
@@ -68,8 +69,13 @@ def read_cube(path: str | Path) -> Cube:
         if len(tokens) != 5:
             raise ValueError("invalid atom record")
         atoms.append(tokens)
+    cursor = 6 + natoms
+    if natoms_signed < 0:
+        if cursor >= len(lines):
+            raise ValueError("incomplete cube header")
+        cursor += 1
     values: list[float] = []
-    for line in lines[6 + natoms :]:
+    for line in lines[cursor:]:
         values.extend(number(token) for token in line.split())
     expected = abs(axes[0][0]) * abs(axes[1][0]) * abs(axes[2][0])
     if len(values) != expected:

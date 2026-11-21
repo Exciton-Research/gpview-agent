@@ -77,6 +77,7 @@ svg:active { cursor: grabbing; }
     <button id="space">Space</button>
   </div>
   <div class="controls">
+    <label id="level-wrap" hidden style="display:none;align-items:center;gap:6px;color:#d4d4d8;font-size:12px;">Level <input id="level" type="range" min="0" max="0" value="0"></label>
     <button id="out" aria-label="Zoom out">−</button>
     <button id="in" aria-label="Zoom in">+</button>
     <button id="reset">Reset</button>
@@ -92,8 +93,23 @@ const molecule = __DATA__;
 const stage = document.getElementById("stage");
 const note = document.getElementById("note");
 const home = { yaw: 0.17, pitch: -0.26, zoom: 1 };
-const view = { mode: "3d", hover: -1, ...home };
+const view = { mode: "3d", hover: -1, surface: 0, ...home };
 let drag = null;
+function currentSurface() {
+  if (!molecule.surfaces || !molecule.surfaces.length) return null;
+  return molecule.surfaces[Math.max(0, Math.min(molecule.surfaces.length - 1, view.surface || 0))];
+}
+if (molecule.surfaces && molecule.surfaces.length) {
+  const wrap = document.getElementById("level-wrap");
+  wrap.hidden = false;
+  wrap.style.display = "flex";
+  const slider = document.getElementById("level");
+  slider.max = String(molecule.surfaces.length - 1);
+  const start = molecule.surfaces.findIndex(item => item.level === molecule.level);
+  view.surface = start >= 0 ? start : 0;
+  slider.value = String(view.surface);
+  slider.oninput = () => { view.surface = Number(slider.value); render(); };
+}
 
 document.getElementById("title").textContent = molecule.title;
 document.getElementById("meta").textContent = molecule.atoms.length + " atoms · " + molecule.bonds.length + " bonds";
@@ -137,7 +153,14 @@ function layout() {
     ? [atom.u, atom.v, 0]
     : [atom.x - center[0], atom.y - center[1], atom.z - center[2]]);
   const space = view.mode === "space";
-  const extent = Math.max(...positions.map((position, index) => Math.hypot(...position) + (space ? molecule.atoms[index].radius : 0.5)), 0.5);
+  let extent = Math.max(...positions.map((position, index) => Math.hypot(...position) + (space ? molecule.atoms[index].radius : 0.5)), 0.5);
+  const mesh = currentSurface();
+  if (mesh && view.mode !== "2d") {
+    const flat = (mesh.positive || []).concat(mesh.negative || []);
+    for (let index = 0; index < flat.length; index += 3) {
+      extent = Math.max(extent, Math.hypot(flat[index] - center[0], flat[index + 1] - center[1], flat[index + 2] - center[2]));
+    }
+  }
   const scale = (142 * view.zoom) / extent;
   const yaw = view.yaw;
   const pitch = view.pitch;
@@ -145,7 +168,7 @@ function layout() {
   const points = positions.map(position => project(position[0], position[1], position[2], scale));
   view.yaw = yaw;
   view.pitch = pitch;
-  return { positions, points, scale, space };
+  return { positions, points, scale, space, center };
 }
 function atomRadius(index, placed) {
   const heavy = molecule.atoms[index].symbol !== "H";
@@ -154,8 +177,27 @@ function atomRadius(index, placed) {
 }
 function render() {
   const placed = layout();
-  const { positions, points, scale, space } = placed;
+  const { positions, points, scale, space, center } = placed;
   const shapes = [];
+  const mesh = currentSurface();
+  if (mesh && view.mode !== "2d") {
+    [["positive", "rgba(126,182,255,0.55)"], ["negative", "rgba(239,99,93,0.55)"]].forEach(lobe => {
+      const flat = mesh[lobe[0]] || [];
+      for (let index = 0; index < flat.length; index += 9) {
+        const projected = [0, 1, 2].map(vertex => project(
+          flat[index + vertex * 3] - center[0],
+          flat[index + vertex * 3 + 1] - center[1],
+          flat[index + vertex * 3 + 2] - center[2],
+          scale
+        ));
+        const z = (projected[0].z + projected[1].z + projected[2].z) / 3;
+        shapes.push({
+          z,
+          svg: '<polygon points="' + projected.map(point => point.x.toFixed(2) + "," + point.y.toFixed(2)).join(" ") + '" fill="' + lobe[1] + '"/>'
+        });
+      }
+    });
+  }
   if (!space) {
     molecule.bonds.forEach(bond => {
       const a = bond[0], b = bond[1], order = bond[2] || 1;

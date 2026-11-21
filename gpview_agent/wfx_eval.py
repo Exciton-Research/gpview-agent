@@ -405,6 +405,93 @@ def _voxel(
             psi = _psi(wfx.coefficients, index, amplitudes["value"])
             total += wfx.energies[index] * psi * psi
         return total
+    channel = _spin_channel(job)
+    if channel is not None:
+        return _spin_voxel(wfx, job, channel, amplitudes["value"])
+    raise ValueError(f"unknown wfx job {job}")
+
+
+def _spin_channel(job: str) -> str | None:
+    for channel in ("alpha", "beta", "total", "spin"):
+        if job.endswith("-" + channel):
+            return channel
+    return None
+
+
+def _combine(alpha: float, beta: float, channel: str, negate: bool) -> float:
+    if channel == "alpha":
+        value = alpha
+    elif channel == "beta":
+        value = beta
+    elif channel == "spin":
+        value = alpha - beta
+    else:
+        value = alpha + beta
+    return -value if negate else value
+
+
+def _lobe(wfx: Wfx, amplitudes: list[float], nbasis: int, nfill: int, offset: int, kind: str) -> float:
+    """wfx2NTOHoleParticledensityalphabetatotalspin. Energy must exceed 0.0001."""
+    total = 0.0
+    for step in range(nfill):
+        energy_index = offset + nfill - 1 - step
+        if energy_index >= len(wfx.energies) or wfx.energies[energy_index] <= 0.0001:
+            continue
+        energy = wfx.energies[energy_index]
+        if kind == "hole":
+            psi = _psi(wfx.coefficients, offset + nfill - 1 - step, amplitudes)
+            total += energy * energy * psi * psi
+        elif kind == "particle":
+            psi = _psi(wfx.coefficients, offset + nfill + step, amplitudes)
+            total += energy * energy * psi * psi
+        else:
+            left = _psi(wfx.coefficients, offset + nfill - 1 - step, amplitudes)
+            right = _psi(wfx.coefficients, offset + nfill + step, amplitudes)
+            total += energy * left * right
+    return total
+
+
+def _window(wfx: Wfx, amplitudes: list[float], offset: int, count: int, kind: str) -> float:
+    """Attachment and detachment for one spin block. The sign comes from the orbital energy."""
+    minimum = None
+    maximum = None
+    for index in range(count):
+        energy_index = offset + index
+        if energy_index >= len(wfx.energies):
+            break
+        energy = wfx.energies[energy_index]
+        if energy <= -0.000001:
+            minimum = index
+        if energy >= 0.000001:
+            maximum = index
+            break
+    if kind == "detachment":
+        if minimum is None:
+            raise ValueError("no orbital with energy <= -1e-6")
+        columns = range(minimum + 1)
+    else:
+        if maximum is None:
+            raise ValueError("no orbital with energy >= 1e-6")
+        columns = range(maximum, count)
+    total = 0.0
+    for index in columns:
+        psi = _psi(wfx.coefficients, offset + index, amplitudes)
+        total += wfx.energies[offset + index] * psi * psi
+    return total
+
+
+def _spin_voxel(wfx: Wfx, job: str, channel: str, amplitudes: list[float]) -> float:
+    nbasis, n_alpha, n_beta = _electron_counts(wfx, "SCF")
+    stem = job[: -(len(channel) + 1)]
+    if stem in ("hole-full", "particle-full", "transition-full"):
+        kind = "transition" if stem == "transition-full" else stem.split("-")[0]
+        alpha = _lobe(wfx, amplitudes, nbasis, n_alpha, 0, kind)
+        beta = _lobe(wfx, amplitudes, nbasis, n_beta, nbasis, kind)
+        return _combine(alpha, beta, channel, stem == "hole-full")
+    if stem in ("attachment", "detachment"):
+        alpha = _window(wfx, amplitudes, 0, nbasis, stem)
+        beta = _window(wfx, amplitudes, nbasis, nbasis, stem)
+        return _combine(alpha, beta, channel, False)
     raise ValueError(f"unknown wfx job {job}")
 
 

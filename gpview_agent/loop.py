@@ -85,16 +85,20 @@ def plan(message: str, paths: list[str], options: dict) -> list[tuple[str, dict]
     elif skill == "molecule-view":
         calls.append(("view_molecule", {"path": first, "output": output or str(Path(first).with_suffix(".html"))}))
     elif skill == "cube-preview":
-        calls.append(
-            (
-                "cube_slice",
-                {
-                    "path": first,
-                    "output": output or str(Path(first).with_suffix("")) + "-slice.svg",
-                    "plane": "xz" if "xz" in text else "yz" if "yz" in text else "xy",
-                },
+        wants_slice = any(word in f" {text} " for word in (" slice ", " heatmap ", " plane ", " xy ", " xz ", " yz "))
+        if wants_slice:
+            calls.append(
+                (
+                    "cube_slice",
+                    {
+                        "path": first,
+                        "output": output or str(Path(first).with_suffix("")) + "-slice.svg",
+                        "plane": "xz" if "xz" in text else "yz" if "yz" in text else "xy",
+                    },
+                )
             )
-        )
+        else:
+            calls.append(("view_isosurface", {"path": first, "output": output or str(Path(first).with_suffix(".html"))}))
     elif skill in ("cube-single", "cube-pair"):
         calls.append(("cube_info", {"path": first}))
         if second:
@@ -130,18 +134,41 @@ def plan(message: str, paths: list[str], options: dict) -> list[tuple[str, dict]
                     },
                 )
             )
+        elif "natural transition" in lowered and second:
+            calls.append(
+                (
+                    "natural_transition_orbitals",
+                    {
+                        "path": first,
+                        "overlap": second,
+                        "output": output or str(Path(first).parent),
+                        "source": "unrestricted" if "unrestricted" in lowered else "tdm",
+                        "nstates": options.get("nstates", 1),
+                    },
+                )
+            )
         elif "natural difference" in lowered and second:
             calls.append(
                 (
                     "natural_difference_orbitals",
-                    {"path": first, "overlap": second, "output": output or str(Path(first).parent), "mode": options.get("mode", "ci")},
+                    {
+                        "path": first,
+                        "overlap": second,
+                        "output": output or str(Path(first).parent),
+                        "mode": "unrestricted" if "unrestricted" in lowered else options.get("mode", "ci"),
+                    },
                 )
             )
         elif "natural orbital" in lowered and second:
             calls.append(
                 (
                     "natural_orbitals",
-                    {"path": first, "overlap": second, "output": output or str(Path(first).parent), "mode": options.get("mode", "ci")},
+                    {
+                        "path": first,
+                        "overlap": second,
+                        "output": output or str(Path(first).parent),
+                        "mode": "unrestricted" if "unrestricted" in lowered else options.get("mode", "ci"),
+                    },
                 )
             )
         else:
@@ -152,19 +179,22 @@ def plan(message: str, paths: list[str], options: dict) -> list[tuple[str, dict]
     elif skill == "wfx-grids":
         job = "orbital"
         if "attachment" in text:
-            job = "attachment"
+            job = _spin_job("attachment", text) or "attachment"
         elif "detachment" in text:
-            job = "detachment"
+            job = _spin_job("detachment", text) or "detachment"
         elif "laplacian" in text:
             job = _spin_job("laplacian", text) or "laplacian"
         elif "gradient" in text:
             job = _spin_job("gradient", text) or "gradient-norm"
         elif "transition" in text:
-            job = "transition-full" if "full" in text else "transition"
+            if "full" in text:
+                job = _spin_job("transition-full", text) or "transition-full"
+            else:
+                job = "transition"
         elif "particle" in text and "full" in text:
-            job = "particle-full"
+            job = _spin_job("particle-full", text) or "particle-full"
         elif "hole" in text and "full" in text:
-            job = "hole-full"
+            job = _spin_job("hole-full", text) or "hole-full"
         elif "hole" in text or "particle" in text:
             job = "hole-particle"
         elif "density" in text:
@@ -212,7 +242,7 @@ def plan(message: str, paths: list[str], options: dict) -> list[tuple[str, dict]
                 {
                     "path": first,
                     "blocks": options["blocks"],
-                    "mode": "absolute" if "absolute" in text else "square",
+                    "mode": "diagonal" if "diagonal" in text else "rms" if "sqrt" in text or "rms" in text else "absolute" if "absolute" in text else "square",
                     "output": output or _default_output(first, "-ct") + ".txt",
                 },
             )

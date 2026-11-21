@@ -18,7 +18,7 @@ Load this skill for an fchk or fch file, molecular orbitals, natural orbitals, n
 2. Report charge, multiplicity, atoms, electrons, alpha and beta electrons, and basis functions when those scalars are present.
 3. List array sections and their lengths. Typical sections are shell types, primitive exponents, MO coefficients, and density matrices.
 4. To write the wfx, call fchk_to_wfx. Restricted closed shell writes one Alpha and Beta set. Unrestricted writes the alpha block and then the beta block. Shell types -2 and -3 are expanded with the Cartesian maps and reported as ERROR, which is what the C++ prints.
-5. Natural orbitals and natural difference orbitals need the fchk plus overlap.txt. Natural transition orbitals from CIS need the X+Y and X-Y matrices. The transition-density path needs ptdmaAO-k.txt and the overlap. Say restricted open shell is unavailable.
+5. Natural orbitals and natural difference orbitals need the fchk plus overlap.txt. Unrestricted natural orbitals read pdmaAO-k.txt and pdmbAO-k.txt. Unrestricted natural difference orbitals also read denscf-alpha.txt and denscf-beta.txt. Natural transition orbitals from CIS need the X+Y and X-Y matrices. The transition-density path needs ptdmaAO-k.txt and the overlap. Unrestricted natural transition orbitals read ptdmaAO-k.txt and ptdmbAO-k.txt. Say restricted open shell is unavailable.
 6. A plain fchk summary does not evaluate a cube. Cube jobs run from the written wfx.
 
 ## Pitfalls

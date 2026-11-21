@@ -194,15 +194,24 @@ def charge_transfer_numbers(arguments: dict) -> dict:
     if blocks[-1][1] != len(matrix):
         raise ToolError("basis-function blocks do not cover the transition density")
     mode = arguments.get("mode", "square")
+    if mode not in ("square", "absolute", "rms", "diagonal"):
+        raise ToolError("mode must be square, absolute, rms, or diagonal")
     reduced = []
-    for a0, a1 in blocks:
+    for block_index, (a0, a1) in enumerate(blocks):
         row = []
-        for b0, b1 in blocks:
-            total = 0.0
-            for mu in range(a0, a1):
-                for nu in range(b0, b1):
-                    value = matrix[mu][nu]
-                    total += value * value if mode == "square" else abs(value)
+        for other_index, (b0, b1) in enumerate(blocks):
+            if mode == "diagonal" and block_index == other_index:
+                total = 0.0
+                for offset in range(a1 - a0):
+                    total += abs(matrix[a0 + offset][b0 + offset])
+            else:
+                total = 0.0
+                for mu in range(a0, a1):
+                    for nu in range(b0, b1):
+                        value = matrix[mu][nu]
+                        total += abs(value) if mode == "absolute" else value * value
+                if mode == "rms" or (mode == "diagonal" and block_index != other_index):
+                    total = math.sqrt(total)
             row.append(total)
         reduced.append(row)
     output = arguments.get("output")
@@ -431,10 +440,28 @@ def natural_difference_orbitals(arguments: dict) -> dict:
 
 
 def natural_transition_orbitals(arguments: dict) -> dict:
-    from gpview_agent.fchk_wfx import natural_transition_cis, natural_transition_tdm, nto_from_energies
+    from gpview_agent.fchk_wfx import (
+        natural_transition_cis,
+        natural_transition_tdm,
+        natural_transition_unrestricted,
+        nto_from_energies,
+    )
 
     source = arguments.get("source", "cis")
-    if source == "tdm":
+    if source == "unrestricted":
+        result = natural_transition_unrestricted(
+            arguments["path"],
+            arguments["overlap"],
+            arguments["output"],
+            int(arguments.get("nstates", 1)),
+            int(arguments.get("nfc", 0)),
+            int(arguments.get("nfv", 0)),
+            int(arguments.get("noa", 0)),
+            int(arguments.get("nva", 0)),
+            int(arguments.get("nob", 0)),
+            int(arguments.get("nvb", 0)),
+        )
+    elif source == "tdm":
         result = natural_transition_tdm(
             arguments["path"],
             arguments["overlap"],
@@ -513,7 +540,7 @@ def _register() -> None:
             "properties": {
                 "path": {"type": "string"},
                 "blocks": {"type": "array", "items": {"type": "integer"}},
-                "mode": {"type": "string", "enum": ["square", "absolute"]},
+                "mode": {"type": "string", "enum": ["square", "absolute", "rms", "diagonal"]},
                 "output": {"type": "string"},
             },
             "required": ["path", "blocks"],

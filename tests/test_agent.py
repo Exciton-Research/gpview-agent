@@ -205,6 +205,84 @@ class AgentTests(unittest.TestCase):
             nto = _wfx_occupations(root / "state1-NTO-fchk2wfx.wfx")
             self.assertAlmostEqual(nto[0], 0.5 * math.sqrt(2.0))
             self.assertAlmostEqual(nto[1], 0.5 * math.sqrt(2.0))
+            beta = "Beta MO coefficients R N= 4\n1.0 0.0 0.0 1.0\nBeta Orbital Energies R N= 2\n-0.4 -0.2\n"
+            fchk.write_text(fchk.read_text() + beta)
+            (root / "pdmaAO-1.txt").write_text("4\n0 1\n")
+            (root / "pdmbAO-1.txt").write_text("1\n0 3\n")
+            natural_orbitals(str(fchk), str(overlap), tmp, mode="unrestricted")
+            unrestricted = _wfx_occupations(root / "state1-NO-fchk2wfx.wfx")
+            self.assertAlmostEqual(unrestricted[0], 8.0)
+            self.assertAlmostEqual(unrestricted[1], 2.0)
+            self.assertAlmostEqual(unrestricted[2], 6.0)
+            self.assertAlmostEqual(unrestricted[3], 2.0)
+
+    def test_negative_atom_count_cube_and_fchk_bond_order(self):
+        from gpview_agent.tools.molecule import RADII, view_molecule
+
+        self.assertEqual(RADII["CL"], 0.99)
+        self.assertEqual(RADII["BR"], 1.14)
+        self.assertEqual(RADII["I"], 1.33)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cube = root / "signed.cube"
+            cube.write_text(
+                "cube\nGPView\n   -1    0.000000    0.000000    0.000000\n"
+                "    1    1.000000    0.000000    0.000000\n"
+                "    1    0.000000    1.000000    0.000000\n"
+                "    1    0.000000    0.000000    1.000000\n"
+                "    1    1.000000    0.000000    0.000000    0.000000\n"
+                "    1    7\n"
+                "  1.50000e+00\n"
+            )
+            loaded = read_cube(cube)
+            self.assertEqual(loaded.natoms, 1)
+            self.assertEqual(loaded.values, [1.5])
+            fchk = root / "pair.fchk"
+            fchk.write_text(
+                "\n".join(
+                    [
+                        "pair",
+                        "Number of atoms I 2",
+                        "Charge I 0",
+                        "Multiplicity I 1",
+                        "Number of electrons I 2",
+                        "Number of alpha electrons I 1",
+                        "Number of beta electrons I 1",
+                        "Number of basis functions I 2",
+                        "Atomic numbers I N= 2",
+                        "1 1",
+                        "Nuclear charges R N= 2",
+                        "1.0 1.0",
+                        "Current cartesian coordinates R N= 6",
+                        "0.0 0.0 0.0 20.0 0.0 0.0",
+                        "Shell types I N= 2",
+                        "0 0",
+                        "Number of primitives per shell I N= 2",
+                        "1 1",
+                        "Shell to atom map I N= 2",
+                        "1 2",
+                        "Primitive exponents R N= 2",
+                        "1.0 1.0",
+                        "Contraction coefficients R N= 2",
+                        "1.0 1.0",
+                        "Total SCF Density R N= 3",
+                        "1.0 0.5 1.0",
+                        "Overlap Matrix R N= 3",
+                        "1.0 0.0 1.0",
+                    ]
+                )
+                + "\n"
+            )
+            page = Path(view_molecule({"path": str(fchk), "output": str(root / "pair.html")})["output"])
+            self.assertEqual(page.read_text().count('"bonds": [[0, 1, 1]]'), 1)
+            matrix = root / "tdm.txt"
+            matrix.write_text("1 2\n3 4\n")
+            from gpview_agent.tools.wavefunction import charge_transfer_numbers
+
+            diagonal = charge_transfer_numbers({"path": str(matrix), "blocks": [2], "mode": "diagonal"})
+            self.assertAlmostEqual(diagonal["matrix"][0][0], 5.0)
+            rms = charge_transfer_numbers({"path": str(matrix), "blocks": [2], "mode": "rms"})
+            self.assertAlmostEqual(rms["matrix"][0][0], math.sqrt(30.0))
 
     def test_unrestricted_density_channels(self):
         from gpview_agent.wfx_eval import Wfx, _voxel
@@ -239,6 +317,9 @@ class AgentTests(unittest.TestCase):
             self.assertAlmostEqual(_voxel(wfx, "hole-full", amplitudes, 1, 1, 1, 0), -0.25)
             self.assertAlmostEqual(_voxel(wfx, "particle-full", amplitudes, 1, 1, 1, 0), 2.25)
             self.assertAlmostEqual(_voxel(wfx, "transition-full", amplitudes, 1, 1, 1, 0), 1.5)
+            self.assertAlmostEqual(_voxel(wfx, "hole-full-beta", amplitudes, 1, 1, 1, 0), -2.25)
+            self.assertAlmostEqual(_voxel(wfx, "hole-full-total", amplitudes, 1, 1, 1, 0), -2.5)
+            self.assertAlmostEqual(_voxel(wfx, "hole-full-spin", amplitudes, 1, 1, 1, 0), 2.0)
 
     def test_cli_parses_a_request_and_lists_skills(self):
         import io
@@ -500,11 +581,18 @@ class AgentTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             cube = Path(tmp) / "orbital.cube"
             write_cube(cube, [-1.0, 2.0])
-            report = run_request("visualize this cube", [str(cube)], {})
+            report = run_request("slice this cube", [str(cube)], {})
             self.assertEqual(report["skill"], "cube-preview")
             svg = Path(report["results"][0]["result"]["output"])
             self.assertTrue(svg.is_file())
             self.assertIn("<svg", svg.read_text())
+            surface = Path(tmp) / "orbital-surface.cube"
+            write_cube(surface, [1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0], (2, 2, 2))
+            shown = run_request("visualize this cube", [str(surface)], {})
+            page = Path(shown["results"][0]["result"]["output"]).read_text()
+            self.assertIn("surfaces", page)
+            self.assertIn('id="level"', page)
+            self.assertGreater(shown["results"][0]["result"]["triangles"], 0)
 
     def test_claude_tool_result_and_saved_key(self):
         import os

@@ -7,12 +7,14 @@ from pathlib import Path
 from gpview_agent.cubeio import (
     BOHR_TO_ANGSTROM,
     Cube,
+    number,
     read_cube,
     same_grid,
     scale_geometry,
     stats,
     write_cube,
 )
+from gpview_agent.marching import triangles
 from gpview_agent.registry import ToolError, ok, registry
 
 RDG_FACTOR = 0.16162045967399552
@@ -161,6 +163,72 @@ def cube_slice(arguments: dict) -> dict:
     )
 
 
+def _coarsen(values: list[float], counts: tuple[int, int, int], origin: list[float], axes: list[list[float]]):
+    nx, ny, nz = counts
+    limit = 28
+    if max(counts) <= limit:
+        return values, counts, origin, axes
+    stride = max(1, max(nx, ny, nz) // limit)
+    new_counts = tuple(max(2, (count - 1) // stride + 1) for count in counts)
+    coarse = []
+    for i in range(new_counts[0]):
+        for j in range(new_counts[1]):
+            for k in range(new_counts[2]):
+                coarse.append(values[((min(i * stride, nx - 1) * ny) + min(j * stride, ny - 1)) * nz + min(k * stride, nz - 1)])
+    scaled = [[component * stride for component in vector] for vector in axes]
+    return coarse, new_counts, origin, scaled
+
+
+def view_isosurface(arguments: dict) -> dict:
+    """Browser page with the cube's atoms and a marching-cubes isosurface."""
+    from gpview_agent.tools.molecule import _bonds, _page, _payload
+    from gpview_agent.tools.structure import BY_NUMBER
+
+    cube = read_cube(arguments["path"])
+    atoms = []
+    for atom in cube.atoms:
+        atomic_number = int(float(atom[0]))
+        coords = [number(token) * BOHR_TO_ANGSTROM for token in atom[2:]]
+        atoms.append((BY_NUMBER.get(atomic_number, "X"), coords[0], coords[1], coords[2]))
+    if not atoms:
+        raise ToolError("cube has no atoms to draw")
+    origin = [value * BOHR_TO_ANGSTROM for value in cube.origin]
+    axes = [[component * BOHR_TO_ANGSTROM for component in vector] for _count, vector in cube.axes]
+    values, counts, origin, axes = _coarsen(cube.values, cube.counts, origin, axes)
+    peak = max((abs(value) for value in values), default=0.0)
+    surfaces = []
+    for fraction in (0.02, 0.05, 0.1, 0.2, 0.35, 0.5):
+        level = peak * fraction
+        if level == 0.0:
+            continue
+        positive = triangles(values, counts, origin, axes, level)
+        negative = triangles([-value for value in values], counts, origin, axes, level)
+        if not positive and not negative:
+            continue
+        surfaces.append(
+            {
+                "level": level,
+                "positive": [coord for face in positive for coord in face],
+                "negative": [coord for face in negative for coord in face],
+            }
+        )
+    title = Path(arguments["path"]).stem
+    payload = _payload(title, atoms, _bonds(atoms))
+    payload["surfaces"] = surfaces
+    payload["level"] = surfaces[min(2, len(surfaces) - 1)]["level"] if surfaces else 0.0
+    output = Path(arguments["output"]) if arguments.get("output") else Path(arguments["path"]).with_suffix(".html")
+    output.write_text(_page(title, payload))
+    return ok(
+        {
+            "output": str(output),
+            "natoms": len(atoms),
+            "levels": [item["level"] for item in surfaces],
+            "triangles": sum(len(item["positive"]) + len(item["negative"]) for item in surfaces) // 9,
+            "note": "Open this HTML file in a browser. The level slider changes the isosurface. Blue is positive and red is negative. A slice is still available with cube_slice.",
+        }
+    )
+
+
 def _register() -> None:
     registry.register(
         "cube_info",
@@ -219,6 +287,17 @@ def _register() -> None:
             "required": ["path"],
         },
         cube_slice,
+    )
+    registry.register(
+        "view_isosurface",
+        "cube",
+        "Write a browser page that draws a cube isosurface around the molecule. The page has a level slider.",
+        {
+            "type": "object",
+            "properties": {"path": {"type": "string"}, "output": {"type": "string"}},
+            "required": ["path"],
+        },
+        view_isosurface,
     )
 
 

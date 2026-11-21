@@ -455,6 +455,8 @@ def _root(overlap: list[list[float]]) -> list[list[float]]:
 
 def natural_orbitals(fchk: str, overlap: str, output: str, mode: str = "ci", nstates: int = 1, keyword: str = "state-current") -> dict:
     """computeNO reverses the spectrum. computerhoNO does the same after multiplying the AO density by 2."""
+    if mode == "unrestricted":
+        return _unrestricted_orbitals(fchk, overlap, output, nstates, "NO")
     parsed = read_fchk(fchk)
     nbasis = int(_need(parsed, "number of basis functions"))
     molecular = _square(_need(parsed, "alpha mo coefficients", True), nbasis)
@@ -479,6 +481,8 @@ def natural_orbitals(fchk: str, overlap: str, output: str, mode: str = "ci", nst
 
 def natural_difference_orbitals(fchk: str, overlap: str, output: str, mode: str = "ci", nstates: int = 1, keyword: str = "state-current") -> dict:
     """computeNDO diagonalizes S^{1/2}(CI - SCF)S^{1/2} and does not reverse the eigenvalues."""
+    if mode == "unrestricted":
+        return _unrestricted_orbitals(fchk, overlap, output, nstates, "NDO")
     parsed = read_fchk(fchk)
     nbasis = int(_need(parsed, "number of basis functions"))
     molecular = _square(_need(parsed, "alpha mo coefficients", True), nbasis)
@@ -502,6 +506,129 @@ def natural_difference_orbitals(fchk: str, overlap: str, output: str, mode: str 
     else:
         raise ValueError("natural difference mode is ci or rho")
     return {"ok": True, "files": written, "warnings": warnings, "mode": mode}
+
+
+def _spin_orbitals(values, coefficients, repeats, primitives, kind: str, spin: str) -> list[dict]:
+    spread = spread_coefficients(coefficients, repeats, primitives)
+    scale = math.sqrt(2.0) if kind == "NTO" else 1.0
+    return [
+        {
+            "occupation": scale * values[index],
+            "energy": scale * values[index],
+            "spin": spin,
+            "coefficients": spread[index],
+        }
+        for index in range(len(values))
+    ]
+
+
+def _unrestricted_orbitals(fchk: str, overlap: str, output: str, nstates: int, kind: str) -> dict:
+    """computerhoNOURCS and computerhoNDOURCS. Each state has an alpha file and a beta file."""
+    parsed = read_fchk(fchk)
+    nbasis = int(_need(parsed, "number of basis functions"))
+    alpha_mo = _square(_need(parsed, "alpha mo coefficients", True), nbasis)
+    beta_mo = _square(_need(parsed, "beta mo coefficients", True), nbasis)
+    root = _root(_load_matrix(Path(overlap), nbasis))
+    primitives, repeats, warnings = expand_shells(parsed)
+    directory = Path(output)
+    directory.mkdir(parents=True, exist_ok=True)
+    scf_alpha = scf_beta = None
+    if kind == "NDO":
+        scf_alpha = _load_matrix(directory / "denscf-alpha.txt", nbasis)
+        scf_beta = _load_matrix(directory / "denscf-beta.txt", nbasis)
+    written = []
+    for state in range(1, nstates + 1):
+        alpha_density = _load_matrix(directory / f"pdmaAO-{state}.txt", nbasis)
+        beta_density = _load_matrix(directory / f"pdmbAO-{state}.txt", nbasis)
+        if kind == "NDO":
+            alpha_density = _subtract(alpha_density, scf_alpha)
+            beta_density = _subtract(beta_density, scf_beta)
+        alpha_values, alpha_vectors = _transform(_scale(alpha_density, 2.0), root, alpha_mo, kind == "NO")
+        beta_values, beta_vectors = _transform(_scale(beta_density, 2.0), root, beta_mo, kind == "NO")
+        _save_vector(directory / f"state-alpha{state}-{kind}-eigval.txt", alpha_values)
+        _save_matrix(directory / f"state-alpha{state}-{kind}-eigvec.txt", alpha_vectors)
+        _save_vector(directory / f"state-beta{state}-{kind}-eigval.txt", beta_values)
+        _save_matrix(directory / f"state-beta{state}-{kind}-eigvec.txt", beta_vectors)
+        orbitals = _spin_orbitals(alpha_values, alpha_vectors, repeats, primitives, kind, "Alpha")
+        orbitals.extend(_spin_orbitals(beta_values, beta_vectors, repeats, primitives, kind, "Beta"))
+        wfx_path = directory / f"state{state}-{kind}-fchk2wfx.wfx"
+        write_wfx_file(parsed, wfx_path, orbitals, primitives)
+        written.append(str(wfx_path))
+    return {"ok": True, "files": written, "warnings": warnings, "mode": "unrestricted"}
+
+
+def _nto_spin(density, root, molecular, nocc: int, nvirt: int) -> tuple[list[float], list[list[float]]]:
+    """One spin block of computeNTObyTDMAOURCS, including the 1e-6 phase cleanup."""
+    nbasis = len(molecular)
+    transformed = matmul(root, matmul(density, root))
+    u_matrix, singular, v_matrix = svd_std(transformed)
+    singular = [value / math.sqrt(2.0) for value in singular]
+    occupied = matmul(transpose(u_matrix), matmul(root, transpose(molecular)))
+    virtual = matmul(transpose(v_matrix), matmul(root, transpose(molecular)))
+    eigenvalues = [0.0] * nbasis
+    vectors = [[0.0] * nbasis for _ in range(nbasis)]
+    placed = 0
+    for index, value in enumerate(singular):
+        if value < 0.000001:
+            continue
+        hole_position = max(range(nbasis), key=lambda col: abs(occupied[index][col])) + 1
+        particle_position = max(range(nbasis), key=lambda col: abs(virtual[index][col])) + 1
+        if hole_position <= nocc and particle_position > nocc:
+            eigenvalues[nocc - 1 - placed] = value
+            eigenvalues[nocc + placed] = value
+            for column in range(nocc):
+                vectors[nocc - 1 - placed][column] = occupied[index][column]
+            for column in range(nvirt):
+                vectors[nocc + placed][nocc + column] = virtual[index][nocc + column]
+            placed += 1
+        if placed >= nocc:
+            break
+    return eigenvalues, _phase_rows(vectors)
+
+
+def natural_transition_unrestricted(
+    fchk: str,
+    overlap: str,
+    output: str,
+    nstates: int = 1,
+    nfc: int = 0,
+    nfv: int = 0,
+    noa: int = 0,
+    nva: int = 0,
+    nob: int = 0,
+    nvb: int = 0,
+) -> dict:
+    """computeNTObyTDMAOURCS. Alpha reads ptdmaAO-k.txt. Beta reads ptdmbAO-k.txt."""
+    parsed = read_fchk(fchk)
+    nbasis = int(_need(parsed, "number of basis functions"))
+    noa = noa or int(_need(parsed, "number of alpha electrons"))
+    nob = nob or int(_need(parsed, "number of beta electrons"))
+    nva = nva or (nbasis - noa - nfc - nfv)
+    nvb = nvb or (nbasis - nob - nfc - nfv)
+    nocc_alpha = nfc + noa
+    nocc_beta = nfc + nob
+    alpha_mo = _square(_need(parsed, "alpha mo coefficients", True), nbasis)
+    beta_mo = _square(_need(parsed, "beta mo coefficients", True), nbasis)
+    root = _root(_load_matrix(Path(overlap), nbasis))
+    primitives, repeats, warnings = expand_shells(parsed)
+    directory = Path(output)
+    directory.mkdir(parents=True, exist_ok=True)
+    written = []
+    for state in range(1, nstates + 1):
+        alpha_density = _load_matrix(directory / f"ptdmaAO-{state}.txt", nbasis)
+        beta_density = _load_matrix(directory / f"ptdmbAO-{state}.txt", nbasis)
+        alpha_values, alpha_vectors = _nto_spin(alpha_density, root, alpha_mo, nocc_alpha, nfv + nva)
+        beta_values, beta_vectors = _nto_spin(beta_density, root, beta_mo, nocc_beta, nfv + nvb)
+        _save_vector(directory / f"state-alpha{state}-NTO-eigval.txt", alpha_values)
+        _save_matrix(directory / f"state-alpha{state}-NTO-eigvec.txt", alpha_vectors)
+        _save_vector(directory / f"state-beta{state}-NTO-eigval.txt", beta_values)
+        _save_matrix(directory / f"state-beta{state}-NTO-eigvec.txt", beta_vectors)
+        orbitals = _spin_orbitals(alpha_values, alpha_vectors, repeats, primitives, "NTO", "Alpha")
+        orbitals.extend(_spin_orbitals(beta_values, beta_vectors, repeats, primitives, "NTO", "Beta"))
+        wfx_path = directory / f"state{state}-NTO-fchk2wfx.wfx"
+        write_wfx_file(parsed, wfx_path, orbitals, primitives)
+        written.append(str(wfx_path))
+    return {"ok": True, "files": written, "warnings": warnings, "mode": "unrestricted"}
 
 
 def _scale(matrix: list[list[float]], factor: float) -> list[list[float]]:

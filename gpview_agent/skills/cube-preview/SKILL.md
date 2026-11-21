@@ -1,6 +1,6 @@
 ---
 name: cube-preview
-description: Draw one plane of a Gaussian cube as an SVG heatmap. Use when someone wants to see, preview, visualize, or slice an orbital or density.
+description: Draw a cube as a 3D isosurface, or one plane as an SVG heatmap. Use when someone wants to see, preview, visualize, or slice an orbital or density.
 version: 1.0.0
 metadata:
   hermes:
@@ -8,16 +8,16 @@ metadata:
     related_skills: [cube-single, wfx-grids]
 ---
 
-# Visualize one cube plane
+# Visualize a cube
 
 Load this skill when the person wants to see a cube rather than only its minimum and maximum.
 
 ## Steps
 
-1. Call cube_slice with the cube path. The default plane is xy through the middle of the grid.
-2. Report the SVG path, the plane, the index, and the value range.
-3. Say the picture is a colored slice, not a 3D isosurface. GPView's desktop view draws the isosurface in VTK.
-4. If they name xy, xz, or yz, pass that plane. If they name an index, pass it.
+1. Call view_isosurface with the cube path. The page draws the atoms and a marching-cubes surface. Blue is the positive lobe and red is the negative lobe.
+2. Report the HTML path and the isosurface levels. Say the level slider changes the surface.
+3. If they ask for a slice, a plane, or xy, xz, or yz, call cube_slice instead. Report the SVG path, the plane, the index, and the value range.
+4. Say a slice is one colored plane. The isosurface is the 3D surface.
 
 ## Pitfalls
 
@@ -26,4 +26,4 @@ Load this skill when the person wants to see a cube rather than only its minimum
 
 ## Verification
 
-- The reply includes the SVG path and the slice minimum and maximum.
+- An isosurface reply includes the HTML path. A slice reply includes the SVG path and the slice minimum and maximum.
