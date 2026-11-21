@@ -437,6 +437,14 @@ class AgentTests(unittest.TestCase):
         self.assertEqual(matching_commands("/mod")[0][0], "/model")
         self.assertTrue(any(name == "/wavefunction" for name, _text in matching_commands("/wave")))
         self.assertEqual(classify_intent("how to analyze wavefunction", []), "answer")
+        from gpview_agent.__main__ import _tool_text
+
+        shown = _tool_text(
+            "read_structure",
+            {"ok": True, "natoms": 3, "kind": "gaussian-input", "path": "water_opt.gjf", "atoms": [{"symbol": "O", "x": 0, "y": 0, "z": 0}]},
+        )
+        self.assertIn("natoms: 3", shown)
+        self.assertNotIn("symbol", shown)
         self.assertEqual(classify_intent("run NAMD on this trajectory", ["job.xyz"]), "answer")
         self.assertEqual(classify_intent("start the NA-ESMD", []), "answer")
         from gpview_agent.loop import plan

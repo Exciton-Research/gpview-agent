@@ -144,7 +144,7 @@ def system_prompt() -> str:
         "Use the file paths the person gives you. When they name an output file, pass it to the tool.",
         "Restricted open-shell wavefunctions are unsupported.",
         "NAMD and NA-ESMD are not part of GPView. Do not run them, write them, or approximate them.",
-        "After the tools return, answer in plain text and include the numbers, paths, and links they reported. Do not use markdown.",
+        "After the tools return, write a short plain-text answer. Name each path or link once. Do not repeat the tool listing, do not print every coordinate unless asked, and do not describe a desktop viewer. Do not use markdown.",
         "",
         "Skills:",
     ]

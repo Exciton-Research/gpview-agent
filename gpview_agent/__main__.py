@@ -97,17 +97,27 @@ VALUE_FLAGS = {
 }
 INT_FLAGS = {"--atom1", "--atom2", "--record", "--nbasis", "--nstates", "--quality", "--orbital"}
 FLOAT_FLAGS = {"--factor", "--sigma"}
+_TOOL_SKIP = {"ok", "atoms", "examples", "note", "colors", "bonds"}
+
+
 def _tool_text(name: str, result: dict) -> str:
+    """One short status. Coordinate tables and duplicate records stay out of the transcript."""
     status = "ok" if result.get("ok") else "error"
     lines = [f"  {name}: {status}"]
     for key, value in result.items():
-        if key == "ok":
+        if key in _TOOL_SKIP:
             continue
-        text = value if isinstance(value, (str, int, float)) else json.dumps(value)
-        text = str(text)
-        if len(text) > 500:
-            text = text[:500] + "..."
-        lines.append(f"    {key}: {text}")
+        if isinstance(value, list) and value and all(isinstance(item, (str, int, float)) for item in value) and len(value) <= 6:
+            text = ", ".join(str(item) for item in value)
+        elif isinstance(value, (str, int, float)):
+            text = str(value)
+        else:
+            continue
+        if len(text) > 240:
+            text = text[:240] + "..."
+        lines.append(f"    {key}: {text.replace(chr(10), chr(10) + '    ')}")
+    if status == "error" and "error" not in result:
+        lines.append("    error: the tool failed")
     return "\n".join(lines)
 
 

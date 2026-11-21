@@ -15,11 +15,11 @@ Load this skill when the user wants the geometry GPView shows from a structure f
 ## Steps
 
 1. Call classify_file and confirm the kind is gaussian-input, gaussian-log, xyz, or pdb.
-2. Call read_structure. Report atom count and the first and last coordinates.
-3. Tell the user the desktop viewer would open three windows: console, FLTK controls, and the VTK window.
-4. State the representation choices GPView offers: ball-and-stick, liquorice, VDW spheres, and fast. PDB also offers ribbon, sphere-and-tube, and point-and-line.
+2. When the person wants the coordinates, call read_structure and report the atom count. List coordinates only if they asked for them.
+3. When the person wants to see the molecule, call view_molecule and give the HTML path once.
+4. The picture is the browser page: 2D, 3D, and Space. Do not describe a desktop viewer.
 5. For a Gaussian log, say that SCF energy and Mulliken charges are separate views. This tool returns the orientation coordinates only.
-6. Do not invent bonds. GPView infers them in the viewer.
+6. Do not invent bonds. The page estimates them from covalent distances.
 
 ## Pitfalls
 
