@@ -147,6 +147,7 @@ def system_prompt() -> str:
         "Restricted open-shell wavefunctions are unsupported.",
         "NAMD and NA-ESMD are not part of GPView. Do not run them, write them, or approximate them.",
         "After the tools return, write a short plain-text answer. Name each path or link once. Do not repeat the tool listing, do not print every coordinate unless asked, and do not describe a desktop viewer. Do not use markdown.",
+        "When a workspace summary is present, trust it for older files and results. Do not ask the person to repeat them.",
         "",
         "Skills:",
     ]
@@ -170,8 +171,13 @@ def user_message(text: str, paths: list[str], options: dict) -> str:
     return "\n\n".join(part for part in parts if part)
 
 
-def converse(messages: list[dict], complete, limit: int = 12, on_tool=None, use_tools: bool = True) -> dict:
+def converse(messages: list[dict], complete, limit: int = 12, on_tool=None, on_note=None, use_tools: bool = True) -> dict:
     """Run tool calls until the model answers. `complete(messages, tools)` returns one assistant message."""
+    from gpview_agent.context import compress
+
+    note = compress(messages)
+    if note and on_note:
+        on_note(note)
     tools = registry.definitions() if use_tools else []
     results = []
     for _ in range(limit):
@@ -355,7 +361,8 @@ def anthropic_messages(messages: list[dict]) -> tuple[str, list[dict]]:
     for message in messages:
         role = message.get("role")
         if role == "system":
-            system = str(message.get("content") or "")
+            text = str(message.get("content") or "")
+            system = f"{system}\n\n{text}" if system and text else system or text
             continue
         if role == "tool":
             block = {

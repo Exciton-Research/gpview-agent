@@ -583,6 +583,58 @@ class AgentTests(unittest.TestCase):
         self.assertIn(">2D<", page)
         self.assertIn(">3D<", page)
 
+    def test_long_context_keeps_a_workspace_summary(self):
+        from gpview_agent.chat import anthropic_messages
+        from gpview_agent.context import compress, estimate_tokens
+        from gpview_agent.workspace import prepare, reset
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            try:
+                prepare(root)
+                (root / "experiments" / "water_opt.gjf").write_text("#\n")
+                (root / "logs" / "water.log").write_text("done\n")
+                messages = [{"role": "system", "content": "You are GPView."}]
+                messages.append({"role": "user", "content": "request 0 " + ("x" * 400000)})
+                messages.append(
+                    {
+                        "role": "assistant",
+                        "content": None,
+                        "tool_calls": [{"id": "1", "function": {"name": "bash", "arguments": "{}"}}],
+                    }
+                )
+                messages.append(
+                    {
+                        "role": "tool",
+                        "tool_call_id": "1",
+                        "name": "bash",
+                        "content": '{"output": "experiments/water_opt.gjf", "natoms": 3}',
+                    }
+                )
+                messages.append({"role": "assistant", "content": "wrote the input"})
+                messages.append({"role": "user", "content": "latest question"})
+                self.assertGreaterEqual(estimate_tokens(messages), 80_000)
+                note = compress(messages)
+                self.assertIn("100k", note)
+                self.assertLess(estimate_tokens(messages), 100_000)
+                self.assertEqual(messages[0]["content"], "You are GPView.")
+                summary = next(message["content"] for message in messages if message.get("summary"))
+                self.assertIn("water_opt.gjf", summary)
+                self.assertIn("water.log", summary)
+                self.assertIn("request 0", summary)
+                self.assertEqual(messages[-1]["content"], "latest question")
+                for index, message in enumerate(messages):
+                    if message.get("role") == "tool":
+                        self.assertIn("tool_calls", messages[index - 1])
+                short = [{"role": "system", "content": "You are GPView."}, {"role": "user", "content": "hi"}]
+                self.assertIsNone(compress(short))
+                self.assertEqual(short[-1]["content"], "hi")
+                system, _converted = anthropic_messages(messages)
+                self.assertIn("You are GPView.", system)
+                self.assertIn("water_opt.gjf", system)
+            finally:
+                reset()
+
     def test_bash_keeps_the_working_directory(self):
         from gpview_agent.tools.computer import bash
         from gpview_agent.workspace import prepare, reset

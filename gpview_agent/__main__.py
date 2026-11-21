@@ -188,6 +188,7 @@ def _run_chat(parsed: dict, settings, messages: list[dict], write=print, intent:
             messages,
             model_complete(settings),
             on_tool=on_tool,
+            on_note=write,
             use_tools=intent in {"act", "fix"} and not ran_examples,
         )
     except (OSError, ValueError, ModelError) as exc:
