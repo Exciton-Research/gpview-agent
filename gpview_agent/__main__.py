@@ -340,6 +340,7 @@ def _shortcuts() -> str:
             "  /fix         repair a failed step",
             "  /model       choose the model",
             "  /effort      low, medium, or high",
+            "  pgup pgdn    scroll the conversation. Up and down do the same when the line is empty.",
             "",
             "A normal request is routed before the model speaks.",
             "answer explains, plan lists steps, act runs tools, and fix repairs a failure.",

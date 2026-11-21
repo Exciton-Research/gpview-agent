@@ -328,6 +328,15 @@ class AgentTests(unittest.TestCase):
         )
         self.assertIn("/model", "\n".join(menu))
         self.assertIn("choose the model", "\n".join(menu))
+        from gpview_agent.screen import transcript_window
+
+        long = "alpha " * 30
+        window, offset = transcript_window([long, "END"], width=20, height=3, scroll=0)
+        self.assertEqual(window[-1], "END")
+        self.assertTrue(all(len(line) <= 18 for line in window))
+        earlier, offset = transcript_window([f"line {index}" for index in range(20)], width=40, height=4, scroll=6)
+        self.assertEqual(offset, 6)
+        self.assertEqual(earlier[-1], "line 13")
         from gpview_agent.commands import matching_commands
         from gpview_agent.intent import choose_agent, classify_intent
 

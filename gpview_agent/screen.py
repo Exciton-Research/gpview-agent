@@ -32,6 +32,37 @@ def short_directory(path: Path | None = None) -> str:
     return text
 
 
+def wrap_line(line: str, width: int) -> list[str]:
+    """Break one transcript line into rows that fit the screen."""
+    width = max(8, width)
+    if len(line) <= width:
+        return [line]
+    rows: list[str] = []
+    rest = line
+    while len(rest) > width:
+        cut = rest.rfind(" ", 0, width + 1)
+        if cut < width // 2:
+            cut = width
+        rows.append(rest[:cut].rstrip())
+        rest = rest[cut:].lstrip()
+    rows.append(rest)
+    return rows
+
+
+def transcript_window(transcript: list[str], width: int, height: int, scroll: int) -> tuple[list[str], int]:
+    """Return the visible rows and a scroll offset clamped to the wrapped text."""
+    wrapped: list[str] = []
+    for line in transcript:
+        wrapped.extend(wrap_line(line, max(8, width - 2)))
+    if height <= 0:
+        return [], 0
+    max_scroll = max(0, len(wrapped) - height)
+    scroll = max(0, min(scroll, max_scroll))
+    end = len(wrapped) - scroll
+    start = max(0, end - height)
+    return wrapped[start:end], scroll
+
+
 def _put(row: list[str], column: int, text: str) -> None:
     width = len(row)
     if column >= width or not text:
@@ -53,6 +84,7 @@ def render_frame(
     composer: str = "",
     menu: list[tuple[str, str]] | None = None,
     menu_index: int = 0,
+    scroll: int = 0,
 ) -> list[str]:
     width = max(20, width)
     height = max(8, height)
@@ -67,7 +99,7 @@ def render_frame(
     menu_height = min(len(menu_items), body_height)
     transcript_height = body_height - menu_height
     if transcript and transcript_height > 0:
-        shown = transcript[-transcript_height:]
+        shown, scroll = transcript_window(transcript, width, transcript_height, scroll)
         for offset, line in enumerate(shown):
             _put(rows[body_top + offset], 1, line)
     elif not menu_items and body_height >= len(MARK) + 2:
@@ -85,6 +117,8 @@ def render_frame(
     _put(rows[height - 3], 0, "─" * width)
     _put(rows[height - 2], 1, "> " + composer)
     status = f"{model} {effort}  {state}    {directory}    /  ?"
+    if scroll:
+        status += "  pgup pgdn"
     _put(rows[height - 1], 1, status)
     return ["".join(row).rstrip() for row in rows]
 
@@ -95,28 +129,33 @@ class SessionView:
     def __init__(self, version: str) -> None:
         self.version = version
         self.transcript: list[str] = []
+        self.scroll = 0
         self.enabled = sys.stdin.isatty() and sys.stdout.isatty()
         self.busy = False
 
     def __enter__(self) -> "SessionView":
         if self.enabled:
-            sys.stdout.write("\033[?1049h\033[2J\033[H")
+            sys.stdout.write("\033[?1049h\033[?1000h\033[?1006h\033[2J\033[H")
             sys.stdout.flush()
         return self
 
     def __exit__(self, *_exc) -> None:
         if self.enabled:
-            sys.stdout.write("\033[?25h\033[?1049l")
+            sys.stdout.write("\033[?1006l\033[?1000l\033[?25h\033[?1049l")
             sys.stdout.flush()
 
     def add(self, text: str) -> None:
         for line in str(text).splitlines() or [""]:
             self.transcript.append(line)
+        self.scroll = 0
 
     def draw(self, settings, composer: str = "", menu: list[tuple[str, str]] | None = None, menu_index: int = 0) -> None:
         if not self.enabled:
             return
         size = shutil.get_terminal_size(fallback=(80, 24))
+        body = max(0, size.lines - 5)
+        menu_height = min(len(menu or []), body)
+        _shown, self.scroll = transcript_window(self.transcript, size.columns, max(0, body - menu_height), self.scroll)
         state = "working" if self.busy else ("ready" if settings.ready else "no key")
         frame = render_frame(
             width=size.columns,
@@ -130,6 +169,7 @@ class SessionView:
             composer=composer,
             menu=menu,
             menu_index=menu_index,
+            scroll=self.scroll,
         )
         sys.stdout.write("\033[H")
         for line in frame[:-2]:
@@ -155,15 +195,24 @@ class SessionView:
                 selected = 0
             self.draw(settings, buffer, menu, selected)
             chunk = _read_chunk()
+            if chunk.startswith("\x1b"):
+                if chunk == "\x1b":
+                    buffer = ""
+                    selected = 0
+                    continue
+                if _scroll_key(chunk) == "up" or (chunk in {"\x1b[A", "\x1bOA"} and not menu and buffer == ""):
+                    self.scroll += 1 if chunk in {"\x1b[A", "\x1bOA"} else max(1, size_page(settings))
+                    continue
+                if _scroll_key(chunk) == "down" or (chunk in {"\x1b[B", "\x1bOB"} and not menu and buffer == ""):
+                    self.scroll = max(0, self.scroll - (1 if chunk in {"\x1b[B", "\x1bOB"} else max(1, size_page(settings))))
+                    continue
             if chunk in {"\x1b[A", "\x1bOA"} and menu:
                 selected = max(0, selected - 1)
                 continue
             if chunk in {"\x1b[B", "\x1bOB"} and menu:
                 selected = min(len(menu) - 1, selected + 1)
                 continue
-            if chunk == "\x1b":
-                buffer = ""
-                selected = 0
+            if chunk.startswith("\x1b"):
                 continue
             if chunk in {"\x03"}:
                 raise KeyboardInterrupt
@@ -197,12 +246,25 @@ class SessionView:
         return getpass.getpass("")
 
 
+def size_page(settings) -> int:
+    height = shutil.get_terminal_size(fallback=(80, 24)).lines
+    return max(1, height - 6)
+
+
+def _scroll_key(chunk: str) -> str:
+    if chunk == "\x1b[5~" or chunk.startswith("\x1b[<64;"):
+        return "up"
+    if chunk == "\x1b[6~" or chunk.startswith("\x1b[<65;"):
+        return "down"
+    return ""
+
+
 def _read_chunk() -> str:
     fd = sys.stdin.fileno()
     old = termios.tcgetattr(fd)
     try:
         tty.setraw(fd)
-        data = os.read(fd, 16)
+        data = os.read(fd, 64)
     finally:
         termios.tcsetattr(fd, termios.TCSADRAIN, old)
     return data.decode("utf-8", "replace")
