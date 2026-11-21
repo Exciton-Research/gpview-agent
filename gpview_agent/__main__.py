@@ -32,6 +32,7 @@ usage: gpview [request] [files...] [options]
 With no arguments, start a chat. Otherwise run one request.
 
   gpview
+  gpview gateway
   gpview "what is the charge and basis size in this fchk" molecule.fchk
   gpview "square this cube" orbital.cub --output density.cub
   gpview "Mayer bond order" alpha.txt overlap.txt --blocks 2,2,5
@@ -44,6 +45,12 @@ Choose GPT or Claude and add your own key:
   gpview --add-key claude
   export OPENAI_API_KEY=...
   export ANTHROPIC_API_KEY=...
+
+Talk to the same agent from Slack or another tool:
+
+  gpview gateway
+  export GPVIEW_SLACK_BOT_TOKEN=xoxb-...
+  export GPVIEW_SLACK_APP_TOKEN=xapp-...
 
 Without a key, one-shot requests fall back to keyword routing.
 
@@ -583,6 +590,10 @@ def main(argv: list[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
     if args and args[0] == "--add-key":
         return _add_key(args)
+    if args and args[0] == "gateway":
+        from gpview_agent.gateway import main as gateway_main
+
+        return gateway_main(args[1:])
     if not args:
         if sys.stdin.isatty():
             return session()

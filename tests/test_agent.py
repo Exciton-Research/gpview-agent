@@ -757,6 +757,72 @@ class AgentTests(unittest.TestCase):
             self.assertIn("sk-test", stored)
             self.assertEqual(config.stat().st_mode & 0o777, 0o600)
 
+    def test_gateway_accepts_slack_and_inbox(self):
+        import json
+        import threading
+        import urllib.error
+        import urllib.request
+
+        from gpview_agent.gateway import encode_frame, parse_slack_socket, read_frame, serve_inbox
+
+        encoded = encode_frame("create a log")
+
+        def read(count: int, pending={"buf": encoded}) -> bytes:
+            out = pending["buf"][:count]
+            pending["buf"] = pending["buf"][count:]
+            return out
+
+        self.assertEqual(read_frame(read), (1, b"create a log"))
+        direct = parse_slack_socket(
+            {
+                "envelope_id": "e1",
+                "type": "events_api",
+                "payload": {"event": {"type": "message", "channel_type": "im", "channel": "D1", "user": "U1", "text": "create h2o"}},
+            }
+        )
+        self.assertEqual(direct["ack"]["envelope_id"], "e1")
+        self.assertEqual(direct["turn"]["text"], "create h2o")
+        self.assertEqual(direct["turn"]["chat"], "slack:D1")
+        channel = parse_slack_socket(
+            {
+                "envelope_id": "e2",
+                "type": "events_api",
+                "payload": {"event": {"type": "message", "channel_type": "channel", "channel": "C1", "text": "noise"}},
+            }
+        )
+        self.assertIsNone(channel["turn"])
+        mention = parse_slack_socket(
+            {
+                "envelope_id": "e3",
+                "type": "events_api",
+                "payload": {"event": {"type": "app_mention", "channel": "C1", "user": "U1", "text": "<@UBOT> create a log", "ts": "1.2"}},
+            }
+        )
+        self.assertEqual(mention["turn"]["text"], "create a log")
+        self.assertEqual(mention["turn"]["thread"], "1.2")
+        server = serve_inbox(lambda chat, text: f"{chat}:{text}", "secret", "127.0.0.1", 0)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        port = server.server_address[1]
+        url = f"http://127.0.0.1:{port}/v1/message"
+        body = b'{"text": "hello", "chat": "telegram"}'
+        try:
+            denied = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"})
+            with self.assertRaises(urllib.error.HTTPError) as caught:
+                urllib.request.urlopen(denied, timeout=2)
+            self.assertEqual(caught.exception.code, 401)
+            caught.exception.close()
+            allowed = urllib.request.Request(
+                url,
+                data=body,
+                headers={"Content-Type": "application/json", "Authorization": "Bearer secret"},
+            )
+            with urllib.request.urlopen(allowed, timeout=2) as response:
+                loaded = json.loads(response.read().decode())
+            self.assertEqual(loaded["reply"], "inbox:telegram:hello")
+        finally:
+            server.shutdown()
+            server.server_close()
+
 
 def _write_fchk(path: Path, nbasis: int, contraction: float = 1.0, ci=(1.0,), scf=(0.0,)) -> None:
     coordinates = "0.0 0.0 0.0"
