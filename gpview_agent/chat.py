@@ -177,6 +177,8 @@ def converse(messages: list[dict], complete, limit: int = 12, on_tool=None) -> d
             record["tool_calls"] = calls
         if message.get("anthropic_content"):
             record["anthropic_content"] = message["anthropic_content"]
+        if message.get("response_output"):
+            record["response_output"] = message["response_output"]
         messages.append(record)
         if not calls:
             return {"reply": message.get("content") or "", "results": results}
@@ -200,11 +202,119 @@ def converse(messages: list[dict], complete, limit: int = 12, on_tool=None) -> d
     raise ModelError(f"the model did not finish within {limit} tool rounds")
 
 
+def _uses_responses(settings: Settings) -> bool:
+    return "api.openai.com" in settings.base_url and settings.model.startswith("gpt-6")
+
+
+def responses_input(messages: list[dict]) -> tuple[str, list]:
+    """Turn the chat transcript into Responses API instructions and input items."""
+    instructions: list[str] = []
+    items: list = []
+    for message in messages:
+        role = message.get("role")
+        if role == "system":
+            if message.get("content"):
+                instructions.append(str(message["content"]))
+            continue
+        if role == "tool":
+            items.append(
+                {
+                    "type": "function_call_output",
+                    "call_id": message.get("tool_call_id", ""),
+                    "output": message.get("content") or "",
+                }
+            )
+            continue
+        if role == "assistant" and message.get("response_output"):
+            items.extend(message["response_output"])
+            continue
+        if role == "assistant" and message.get("tool_calls"):
+            if message.get("content"):
+                items.append({"role": "assistant", "content": message["content"]})
+            for call in message["tool_calls"]:
+                function = call.get("function") or {}
+                items.append(
+                    {
+                        "type": "function_call",
+                        "call_id": call.get("id", function.get("name", "tool")),
+                        "name": function.get("name", ""),
+                        "arguments": function.get("arguments") or "{}",
+                    }
+                )
+            continue
+        if role in {"user", "assistant"} and message.get("content"):
+            items.append({"role": role, "content": message["content"]})
+    return "\n\n".join(instructions), items
+
+
+def responses_tools(tools: list[dict]) -> list[dict]:
+    converted = []
+    for tool in tools:
+        function = tool["function"]
+        converted.append(
+            {
+                "type": "function",
+                "name": function["name"],
+                "description": function.get("description", ""),
+                "parameters": function.get("parameters") or {"type": "object", "properties": {}},
+                "strict": False,
+            }
+        )
+    return converted
+
+
+def from_responses(body: dict) -> dict:
+    text: list[str] = []
+    calls = []
+    replay = []
+    for item in body.get("output") or []:
+        kind = item.get("type")
+        if kind == "message":
+            replay.append(item)
+            for part in item.get("content") or []:
+                if part.get("text"):
+                    text.append(part["text"])
+        elif kind == "function_call":
+            replay.append(item)
+            calls.append(
+                {
+                    "id": item.get("call_id") or item.get("id") or item.get("name", "tool"),
+                    "type": "function",
+                    "function": {
+                        "name": item.get("name", ""),
+                        "arguments": item.get("arguments") or "{}",
+                    },
+                }
+            )
+        elif kind == "reasoning":
+            replay.append(item)
+    message: dict = {"role": "assistant", "content": "\n".join(text) or None}
+    if calls:
+        message["tool_calls"] = calls
+    if replay:
+        message["response_output"] = replay
+    return message
+
+
 def openai_complete(settings: Settings):
     def complete(messages: list[dict], tools: list[dict]) -> dict:
-        payload = {"model": settings.model, "messages": messages, "tools": tools}
+        if _uses_responses(settings):
+            instructions, items = responses_input(messages)
+            payload = {
+                "model": settings.model,
+                "instructions": instructions,
+                "input": items,
+                "reasoning": {"effort": "low"},
+                "store": False,
+            }
+            if tools:
+                payload["tools"] = responses_tools(tools)
+            url = settings.base_url + "/responses"
+        else:
+            payload = {"model": settings.model, "messages": messages, "tools": tools}
+            url = settings.base_url + "/chat/completions"
         request = urllib.request.Request(
-            settings.base_url + "/chat/completions",
+            url,
             data=json.dumps(payload).encode(),
             headers={
                 "Content-Type": "application/json",
@@ -222,6 +332,10 @@ def openai_complete(settings: Settings):
             raise ModelError(f"model request failed ({exc.code}): {detail}") from exc
         except urllib.error.URLError as exc:
             raise ModelError(f"could not reach the model at {settings.base_url}: {exc.reason}") from exc
+        if _uses_responses(settings):
+            if "output" not in body:
+                raise ModelError("the model response did not contain a message")
+            return from_responses(body)
         try:
             return body["choices"][0]["message"]
         except (KeyError, IndexError, TypeError) as exc:

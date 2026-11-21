@@ -229,6 +229,7 @@ def execute(parsed: dict) -> int:
 
 MODELS = (
     ("gpt", "gpt-6.2-sol"),
+    ("gpt", "gpt-6.1-sol"),
     ("gpt", "gpt-6.2-astra"),
     ("claude", "claude-sonnet-5-5"),
     ("claude", "claude-opus-5-5"),

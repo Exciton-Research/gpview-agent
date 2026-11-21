@@ -302,14 +302,45 @@ class AgentTests(unittest.TestCase):
         from gpview_agent.__main__ import resolve_model_choice
 
         self.assertEqual(resolve_model_choice("1"), ("gpt", "gpt-6.2-sol"))
-        self.assertEqual(resolve_model_choice("2"), ("gpt", "gpt-6.2-astra"))
-        self.assertEqual(resolve_model_choice("3"), ("claude", "claude-sonnet-5-5"))
+        self.assertEqual(resolve_model_choice("2"), ("gpt", "gpt-6.1-sol"))
+        self.assertEqual(resolve_model_choice("4"), ("claude", "claude-sonnet-5-5"))
         self.assertEqual(resolve_model_choice("claude-opus-5-5"), ("claude", "claude-opus-5-5"))
         from gpview_agent.chat import normalize_api_key
 
         once = "sk-proj-example"
         self.assertEqual(normalize_api_key(once + once), once)
         self.assertEqual(normalize_api_key("Bearer " + once), once)
+        from gpview_agent.chat import from_responses, responses_input
+
+        system, items = responses_input(
+            [
+                {"role": "system", "content": "rules"},
+                {"role": "user", "content": "square the cube"},
+                {
+                    "role": "assistant",
+                    "response_output": [
+                        {"type": "function_call", "call_id": "call-1", "name": "bash", "arguments": "{}"}
+                    ],
+                },
+                {"role": "tool", "tool_call_id": "call-1", "content": "{\"ok\": true}"},
+            ]
+        )
+        self.assertEqual(system, "rules")
+        self.assertEqual(items[-1]["type"], "function_call_output")
+        self.assertEqual(items[-1]["call_id"], "call-1")
+        echoed = from_responses(
+            {
+                "output": [
+                    {"type": "reasoning", "id": "rs_1"},
+                    {
+                        "type": "message",
+                        "content": [{"type": "output_text", "text": "Done."}],
+                    },
+                ]
+            }
+        )
+        self.assertEqual(echoed["content"], "Done.")
+        self.assertEqual(echoed["response_output"][0]["type"], "reasoning")
 
     def test_bash_keeps_the_working_directory(self):
         from gpview_agent.tools.computer import bash
