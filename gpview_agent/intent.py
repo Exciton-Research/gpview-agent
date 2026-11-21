@@ -28,6 +28,10 @@ def choose_agent(message: str, paths: list[str], chosen: str | None = None) -> s
     if chosen:
         return chosen
     text = message.lower()
+    if any(word in text for word in ("visualiz", "2d", "3d", "molecule", "ball-and-stick", "ball and stick")) and not any(
+        word in text for word in ("orbital", "cube", "density", "isosurface")
+    ):
+        return "structure"
     if any(word in text for word in ("wave", "orbital", "fchk", "wfx", "rwf", "natural")):
         return "wavefunction"
     specialist, _skill = route(message, paths)

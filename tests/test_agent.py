@@ -403,6 +403,20 @@ class AgentTests(unittest.TestCase):
         self.assertEqual(echoed["content"], "Done.")
         self.assertEqual(echoed["response_output"][0]["type"], "reasoning")
 
+    def test_molecule_page_has_2d_and_3d(self):
+        from gpview_agent.tools.molecule import view_molecule
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "water.xyz"
+            path.write_text("3\nwater\nO 0 0 0\nH 0.96 0 0\nH -0.24 0.93 0\n")
+            report = view_molecule({"path": str(path)})
+            page = Path(report["output"]).read_text()
+        self.assertEqual(report["views"], ["2d", "3d"])
+        self.assertEqual(report["nbonds"], 2)
+        self.assertIn(">2D<", page)
+        self.assertIn(">3D<", page)
+        self.assertIn("canvas", page)
+
     def test_bash_keeps_the_working_directory(self):
         from gpview_agent.tools.computer import bash
 

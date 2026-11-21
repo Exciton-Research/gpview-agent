@@ -9,8 +9,8 @@ from gpview_agent.tools.structure import classify
 SPECIALISTS = {
     "structure": {
         "title": "Structure agent",
-        "purpose": "Read molecular coordinates from the file types GPView displays.",
-        "skills": ["display-structure"],
+        "purpose": "Read coordinates and open a browser page with 2D and 3D molecule views.",
+        "skills": ["display-structure", "molecule-view"],
     },
     "animation": {
         "title": "Animation agent",
@@ -46,6 +46,11 @@ def route(message: str, paths: list[str]) -> tuple[str, str]:
     for raw in paths:
         path = Path(raw)
         kinds.append(classify(path) if path.exists() else path.suffix.lower())
+    structure = any(kind in {"xyz", "gaussian-input", "gaussian-log", "pdb", "gaussian-fchk"} for kind in kinds)
+    if structure and any(word in text for word in ("visualiz", "2d", "3d", "molecule", "ball-and-stick", "ball and stick")) and not any(
+        word in text for word in ("orbital", "cube", "density", "isosurface")
+    ):
+        return "structure", "molecule-view"
     if any(kind == "xyz" for kind in kinds) and any(
         word in text for word in ("trajectory", "animate", "animation", "bond", "frame")
     ):
