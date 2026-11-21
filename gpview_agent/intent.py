@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from gpview_agent.router import route
+from gpview_agent.router import route, wants_examples
 
 
 def classify_intent(message: str, paths: list[str], failed: bool = False) -> str:
@@ -12,6 +12,8 @@ def classify_intent(message: str, paths: list[str], failed: bool = False) -> str
         return "fix"
     if text.startswith(("plan ", "plan the", "what should", "which steps", "workflow")) or " plan " in f" {text} ":
         return "plan"
+    if wants_examples(text):
+        return "act"
     asks = text.startswith(("how", "what", "why", "explain", "tell me", "describe", "what's", "whats"))
     acts = any(
         word in text
@@ -28,6 +30,8 @@ def choose_agent(message: str, paths: list[str], chosen: str | None = None) -> s
     if chosen:
         return chosen
     text = message.lower()
+    if wants_examples(text):
+        return "structure"
     if any(word in text for word in ("visualiz", "2d", "3d", "molecule", "ball-and-stick", "ball and stick")) and not any(
         word in text for word in ("orbital", "cube", "density", "isosurface")
     ):

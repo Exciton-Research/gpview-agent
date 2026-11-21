@@ -10,7 +10,7 @@ SPECIALISTS = {
     "structure": {
         "title": "Structure agent",
         "purpose": "Read coordinates and open a browser page with 2D and 3D molecule views.",
-        "skills": ["display-structure", "molecule-view"],
+        "skills": ["display-structure", "molecule-view", "molecule-examples"],
     },
     "animation": {
         "title": "Animation agent",
@@ -40,8 +40,27 @@ SPECIALISTS = {
 }
 
 
+def wants_examples(message: str) -> bool:
+    text = " ".join(message.lower().split())
+    phrases = (
+        "some examples",
+        "show examples",
+        "see examples",
+        "load examples",
+        "example molecules",
+        "example molecule",
+        "example structures",
+        "example structure",
+        "give examples",
+        "list examples",
+    )
+    return any(phrase in text for phrase in phrases)
+
+
 def route(message: str, paths: list[str]) -> tuple[str, str]:
     text = message.lower()
+    if wants_examples(text) and not any(word in text for word in ("orbital", "cube", "density", "isosurface")):
+        return "structure", "molecule-examples"
     kinds = []
     for raw in paths:
         path = Path(raw)

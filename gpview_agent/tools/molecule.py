@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import json
 import math
+import threading
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from gpview_agent.cubeio import BOHR_TO_ANGSTROM
@@ -199,14 +202,10 @@ resize();
 """
 
 
-def view_molecule(arguments: dict) -> dict:
-    path = Path(arguments["path"])
-    atoms = load_atoms(path)
-    if not atoms:
-        raise ToolError("no atoms to draw")
+def _payload(title: str, atoms: list[tuple[str, float, float, float]]) -> dict:
     plane = _project(atoms)
-    payload = {
-        "title": path.name,
+    return {
+        "title": title,
         "atoms": [
             {"symbol": symbol, "x": x, "y": y, "z": z, "u": plane[index][0], "v": plane[index][1]}
             for index, (symbol, x, y, z) in enumerate(atoms)
@@ -214,6 +213,14 @@ def view_molecule(arguments: dict) -> dict:
         "bonds": _bonds(atoms),
         "colors": {symbol.title() if len(symbol) == 1 else symbol[0] + symbol[1].lower(): color for symbol, color in COLORS.items()},
     }
+
+
+def view_molecule(arguments: dict) -> dict:
+    path = Path(arguments["path"])
+    atoms = load_atoms(path)
+    if not atoms:
+        raise ToolError("no atoms to draw")
+    payload = _payload(path.name, atoms)
     output = Path(arguments["output"]) if arguments.get("output") else path.with_suffix(".html")
     output.write_text(_page(path.name, payload))
     return ok(
@@ -223,6 +230,133 @@ def view_molecule(arguments: dict) -> dict:
             "nbonds": len(payload["bonds"]),
             "views": ["2d", "3d"],
             "note": "Open this HTML file in a browser. 2D is the best-fit plane. 3D rotates by dragging. Bonds are distance cutoffs, not bond orders.",
+        }
+    )
+
+
+EXAMPLE_ORDER = ("water", "ammonia", "methane", "formaldehyde", "benzene")
+_server: ThreadingHTTPServer | None = None
+_server_dir: Path | None = None
+_server_base: str | None = None
+
+
+def example_files() -> list[Path]:
+    root = Path(__file__).resolve().parent.parent / "examples"
+    files = []
+    for name in EXAMPLE_ORDER:
+        path = root / f"{name}.xyz"
+        if not path.is_file():
+            raise ToolError(f"missing example {path.name}")
+        files.append(path)
+    return files
+
+
+def _title(path: Path) -> str:
+    lines = path.read_text().splitlines()
+    if len(lines) >= 2 and lines[1].strip():
+        return lines[1].strip()
+    return path.stem
+
+
+def _index(items: list[dict]) -> str:
+    rows = "\n".join(
+        f'<li><a href="{item["file"]}">{item["name"]}</a> · {item["natoms"]} atoms · {item["nbonds"]} bonds</li>'
+        for item in items
+    )
+    return f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>GPView examples</title>
+<style>
+body {{ margin: 0; font-family: sans-serif; background: #111; color: #eee; }}
+main {{ max-width: 40rem; padding: 28px 22px; }}
+a {{ color: #9cf; }}
+li {{ margin: 10px 0; }}
+</style>
+</head>
+<body>
+<main>
+<h1>GPView examples</h1>
+<p>Each link opens one molecule. Use 2D for the best-fit plane and 3D to rotate.</p>
+<ul>
+{rows}
+</ul>
+</main>
+</body>
+</html>
+"""
+
+
+class _QuietHandler(SimpleHTTPRequestHandler):
+    def log_message(self, format: str, *args) -> None:
+        return
+
+
+def stop_example_server() -> None:
+    global _server, _server_dir, _server_base
+    if _server is not None:
+        _server.shutdown()
+        _server.server_close()
+    _server = None
+    _server_dir = None
+    _server_base = None
+
+
+def _serve(directory: Path) -> str:
+    global _server, _server_dir, _server_base
+    directory = directory.resolve()
+    if _server is not None and _server_dir == directory and _server_base:
+        return _server_base
+    stop_example_server()
+    handler = partial(_QuietHandler, directory=str(directory))
+    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=server.serve_forever, name="gpview-examples", daemon=True).start()
+    host, port = server.server_address
+    _server = server
+    _server_dir = directory
+    _server_base = f"http://{host}:{port}"
+    return _server_base
+
+
+def show_examples(arguments: dict) -> dict:
+    directory = Path(arguments["output"]) if arguments.get("output") else Path.home() / ".cache" / "gpview" / "examples"
+    directory.mkdir(parents=True, exist_ok=True)
+    items = []
+    for path in example_files():
+        atoms = load_atoms(path)
+        if not atoms:
+            raise ToolError(f"no atoms in {path.name}")
+        title = _title(path)
+        payload = _payload(title, atoms)
+        page = directory / f"{path.stem}.html"
+        page.write_text(_page(title, payload))
+        items.append(
+            {
+                "name": title,
+                "file": page.name,
+                "natoms": len(atoms),
+                "nbonds": len(payload["bonds"]),
+            }
+        )
+    (directory / "index.html").write_text(_index(items))
+    base = _serve(directory)
+    examples = [
+        {
+            "name": item["name"],
+            "link": f"{base}/{item['file']}",
+            "natoms": item["natoms"],
+            "nbonds": item["nbonds"],
+        }
+        for item in items
+    ]
+    return ok(
+        {
+            "link": f"{base}/",
+            "links": "\n".join(f"{item['name']}: {item['link']}" for item in examples),
+            "examples": examples,
+            "views": ["2d", "3d"],
+            "note": "Open the index link in a browser. Each molecule has 2D and 3D. These links stay up while gpview is running. Bonds are distance cutoffs, not bond orders.",
         }
     )
 
@@ -238,6 +372,13 @@ def _register() -> None:
             "required": ["path"],
         },
         view_molecule,
+    )
+    registry.register(
+        "show_examples",
+        "structure",
+        "Load the built-in example molecules and return browser links for a 2D and 3D view of each. Use when the person asks to see examples and does not give a file.",
+        {"type": "object", "properties": {"output": {"type": "string"}}, "required": []},
+        show_examples,
     )
 
 

@@ -8,6 +8,19 @@ from gpview_agent.loop import run_request
 from gpview_agent.skills_loader import load_skills
 
 
+def _fetch(url: str) -> str:
+    import urllib.request
+
+    last = None
+    for _ in range(5):
+        try:
+            with urllib.request.urlopen(url, timeout=2) as response:
+                return response.read().decode()
+        except OSError as exc:
+            last = exc
+    raise AssertionError(f"could not open {url}: {last}")
+
+
 def write_cube(path: Path, values: list[float], counts=(1, 1, 2)) -> None:
     nx, ny, nz = counts
     body = [
@@ -416,6 +429,35 @@ class AgentTests(unittest.TestCase):
         self.assertIn(">2D<", page)
         self.assertIn(">3D<", page)
         self.assertIn("canvas", page)
+
+    def test_show_examples_returns_links(self):
+        from gpview_agent.intent import choose_agent, classify_intent
+        from gpview_agent.tools.molecule import stop_example_server
+
+        self.assertEqual(classify_intent("can you show some examples", []), "act")
+        self.assertEqual(choose_agent("can you show some examples", [], None), "structure")
+        with tempfile.TemporaryDirectory() as tmp:
+            try:
+                report = run_request("can you show some examples", [], {"output": tmp})
+                self.assertEqual(report["skill"], "molecule-examples")
+                result = report["results"][0]["result"]
+                self.assertTrue(result["link"].startswith("http://127.0.0.1:"))
+                self.assertEqual(
+                    [item["name"] for item in result["examples"]],
+                    ["Water", "Ammonia", "Methane", "Formaldehyde", "Benzene"],
+                )
+                water = result["examples"][0]
+                benzene = result["examples"][-1]
+                self.assertEqual(water["nbonds"], 2)
+                self.assertEqual(benzene["nbonds"], 12)
+                index = _fetch(result["link"])
+                page = _fetch(water["link"])
+            finally:
+                stop_example_server()
+        self.assertIn("Water", index)
+        self.assertIn('href="water.html"', index)
+        self.assertIn(">2D<", page)
+        self.assertIn(">3D<", page)
 
     def test_bash_keeps_the_working_directory(self):
         from gpview_agent.tools.computer import bash

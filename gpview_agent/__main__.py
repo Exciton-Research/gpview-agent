@@ -21,7 +21,7 @@ from gpview_agent.chat import (
 from gpview_agent import __version__
 from gpview_agent.intent import choose_agent, classify_intent
 from gpview_agent.loop import render, run_request
-from gpview_agent.router import SPECIALISTS
+from gpview_agent.router import SPECIALISTS, route
 from gpview_agent.screen import SessionView
 from gpview_agent.skills_loader import load_skills, steps_of
 
@@ -111,13 +111,16 @@ def _tool_text(name: str, result: dict) -> str:
     return "\n".join(lines)
 
 
-def _agent_brief(agent: str) -> str:
+def _agent_brief(agent: str, skill_name: str | None = None) -> str:
     spec = SPECIALISTS.get(agent)
     if spec is None:
         return ""
     lines = [spec["purpose"]]
     skills = load_skills()
-    for name in spec["skills"]:
+    names = list(spec["skills"])
+    if skill_name in names:
+        names = [skill_name] + [name for name in names if name != skill_name]
+    for name in names:
         skill = skills.get(name)
         if skill is None:
             continue
@@ -128,8 +131,10 @@ def _agent_brief(agent: str) -> str:
 
 def _run_chat(parsed: dict, settings, messages: list[dict], write=print, intent: str = "act", agent: str | None = None) -> int:
     text = user_message(parsed["message"], parsed["paths"], parsed["options"])
-    brief = _agent_brief(agent) if agent else ""
-    text += f"\n\nRoute: {intent}. Agent: {agent or 'auto'}."
+    routed, skill_name = route(parsed["message"], parsed["paths"])
+    agent = agent or routed
+    brief = _agent_brief(agent, skill_name)
+    text += f"\n\nRoute: {intent}. Agent: {agent}. Skill: {skill_name}."
     if brief:
         text += "\n" + brief
     if intent == "answer":

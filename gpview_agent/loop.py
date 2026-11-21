@@ -41,6 +41,12 @@ def plan(message: str, paths: list[str], options: dict) -> list[tuple[str, dict]
     text = message.lower()
     skill = options.get("skill")
     calls: list[tuple[str, dict]] = []
+    if skill == "molecule-examples":
+        arguments = {}
+        if options.get("output"):
+            arguments["output"] = options["output"]
+        calls.append(("show_examples", arguments))
+        return calls
     if not paths:
         return calls
     first = paths[0]
