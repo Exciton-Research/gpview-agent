@@ -1,0 +1,307 @@
+import math
+import tempfile
+import unittest
+from pathlib import Path
+
+from gpview_agent.cubeio import read_cube
+from gpview_agent.loop import run_request
+from gpview_agent.skills_loader import load_skills
+
+
+def write_cube(path: Path, values: list[float], counts=(1, 1, 2)) -> None:
+    nx, ny, nz = counts
+    body = [
+        "cube",
+        "test",
+        "    1    0.00000000    0.00000000    0.00000000",
+        f"{nx:5d}    1.00000000    0.00000000    0.00000000",
+        f"{ny:5d}    0.00000000    1.00000000    0.00000000",
+        f"{nz:5d}    0.00000000    0.00000000    1.00000000",
+        "    6    6.00000000    0.00000000    0.00000000    0.00000000",
+        " ".join(f"{value:.8e}" for value in values),
+    ]
+    path.write_text("\n".join(body) + "\n")
+
+
+class AgentTests(unittest.TestCase):
+    def test_skills_cover_the_manual_jobs(self):
+        names = set(load_skills())
+        self.assertTrue(
+            {
+                "display-structure",
+                "animate-xyz",
+                "animate-naesmd",
+                "cube-single",
+                "cube-pair",
+                "cube-arithmetic",
+                "cube-rdg",
+                "dos-spectrum",
+                "contour-matrix",
+                "transition-density",
+                "rwf-extract",
+                "fchk-wavefunction",
+                "wfx-grids",
+            }
+            <= names
+        )
+
+    def test_square_routes_to_the_cube_agent(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "orbital.cube"
+            output = Path(tmp) / "density.cube"
+            write_cube(source, [2.0, -3.0])
+            report = run_request("square this orbital cube", [str(source)], {"output": str(output)})
+            self.assertEqual(report["specialist"], "cube")
+            self.assertEqual(report["skill"], "cube-arithmetic")
+            self.assertTrue(report["steps"])
+            written = read_cube(output)
+            self.assertEqual(written.values[0], 4.0)
+            self.assertEqual(written.values[1], 9.0)
+
+    def test_rdg_constant(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            gradient = Path(tmp) / "grad.cube"
+            density = Path(tmp) / "rho.cube"
+            output = Path(tmp) / "rdg.cube"
+            write_cube(gradient, [1.0, 1.0])
+            write_cube(density, [1.0, 1.0])
+            report = run_request(
+                "reduced density gradient",
+                [str(gradient), str(density)],
+                {"output": str(output)},
+            )
+            self.assertEqual(report["skill"], "cube-rdg")
+            self.assertAlmostEqual(read_cube(output).values[0], 0.16162045967399552)
+
+    def test_spectrum_has_1000_points(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            energies = Path(tmp) / "energies.txt"
+            output = Path(tmp) / "curve.txt"
+            energies.write_text("1.0\n2.0\n")
+            report = run_request("broaden the DOS", [str(energies)], {"output": str(output), "sigma": 0.2})
+            self.assertEqual(report["specialist"], "spectra")
+            self.assertEqual(len(output.read_text().splitlines()), 1000)
+
+    def test_mayer_pair(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            alpha = Path(tmp) / "alpha.txt"
+            overlap = Path(tmp) / "overlap.txt"
+            alpha.write_text("0.5 0.5\n0.5 0.5\n")
+            overlap.write_text("1 0\n0 1\n")
+            report = run_request(
+                "Mayer bond order",
+                [str(alpha), str(overlap)],
+                {"blocks": [1, 1]},
+            )
+            bonds = report["results"][0]["result"]["bonds"]
+            self.assertAlmostEqual(bonds[0]["mayer"], 0.5)
+
+    def test_fchk_and_wfx_do_not_write_a_cube(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fchk = Path(tmp) / "job.fchk"
+            fchk.write_text(
+                "Charge                                     I                0\n"
+                "Number of basis functions                  I                2\n"
+                "Alpha MO coefficients                      R   N=           4\n"
+                "  1.00000000E+00  0.00000000E+00  0.00000000E+00  1.00000000E+00\n"
+            )
+            report = run_request("natural transition orbitals from this fchk", [str(fchk)])
+            result = report["results"][0]["result"]
+            self.assertEqual(result["grid_evaluation"], "not run")
+            self.assertEqual(result["scalars"]["Charge"], 0)
+
+
+    def test_wfx_orbital_matches_the_primitive_formula(self):
+        from gpview_agent.wfx_eval import Wfx, evaluate_grid, grid_geometry
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "h.wfx"
+            path.write_text(
+                "<Atomic Numbers>\n1\n</Atomic Numbers>\n"
+                "<Nuclear Charges>\n1.0\n</Nuclear Charges>\n"
+                "<Nuclear Cartesian Coordinates>\n0.0 0.0 0.0\n</Nuclear Cartesian Coordinates>\n"
+                "<Primitive Centers>\n1\n</Primitive Centers>\n"
+                "<Primitive Types>\n1\n</Primitive Types>\n"
+                "<Primitive Exponents>\n0.0\n</Primitive Exponents>\n"
+                "<Molecular Orbital Primitive Coefficients>\n1.0\n</Molecular Orbital Primitive Coefficients>\n"
+                "<Molecular Orbital Occupation Numbers>\n2.0\n</Molecular Orbital Occupation Numbers>\n"
+                "<Molecular Orbital Energies>\n-0.5\n</Molecular Orbital Energies>\n"
+                "<Number of Electrons>\n2\n</Number of Electrons>\n"
+                "<Number of Alpha Electrons>\n1\n</Number of Alpha Electrons>\n"
+            )
+            wfx = Wfx(path)
+            values = evaluate_grid(wfx, "orbital", 2, Path(tmp), 1)
+            self.assertTrue(all(abs(value - 1.0) < 1.0e-12 for value in values))
+            geometry = grid_geometry(wfx, 2, Path(tmp))
+            self.assertEqual(geometry["counts"], [40, 40, 40])
+
+    def test_rwf_overlap_triangle(self):
+        from gpview_agent.rwf import extract_record
+
+        with tempfile.TemporaryDirectory() as tmp:
+            dump = Path(tmp) / "overlap.rwfdump"
+            dump.write_text("record 514 length 3 right): 1.0D+00 0.2D+00 1.0D+00\n")
+            result = extract_record(str(dump), tmp, 514, 2)
+            text = Path(result["files"][0]).read_text()
+            self.assertIn("1.0e+00", text)
+            self.assertTrue(result["files"][0].endswith("overlap.txt"))
+
+    def test_double_to_int_matches_genfunc(self):
+        from gpview_agent.wfx_eval import double_to_int
+
+        self.assertEqual(double_to_int(30.0), 30)
+        self.assertEqual(double_to_int(1.6), 2)
+        self.assertEqual(double_to_int(1.2), 1)
+
+    def test_norm_and_fchk_shell_expansion(self):
+        from gpview_agent.fchk_wfx import fchk_to_wfx, norm_const_un
+
+        norm = norm_const_un(1.0, 0, 0, 0)
+        self.assertAlmostEqual(norm, (2.0 / 3.1415926) ** 0.75, places=12)
+        with tempfile.TemporaryDirectory() as tmp:
+            fchk = Path(tmp) / "job.fchk"
+            _write_fchk(fchk, nbasis=1, contraction=0.5)
+            wfx = Path(tmp) / "job.wfx"
+            result = fchk_to_wfx(str(fchk), str(wfx))
+            self.assertEqual(result["primitives"], 1)
+            text = wfx.read_text()
+            self.assertIn(f"{0.5 * norm:.8e}", text)
+            self.assertIn("H1", text)
+
+    def test_natural_orbitals_reverse_and_ndo_does_not(self):
+        from gpview_agent.fchk_wfx import natural_difference_orbitals, natural_orbitals, natural_transition_cis
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            fchk = root / "job.fchk"
+            _write_fchk(fchk, nbasis=2, ci=(4.0, 0.0, 1.0), scf=(0.5, 0.0, 0.0))
+            overlap = root / "overlap.txt"
+            overlap.write_text("1.0\n0.0 1.0\n")
+            natural_orbitals(str(fchk), str(overlap), tmp)
+            occupations = _wfx_occupations(root / "state-current-NO-fchk2wfx.wfx")
+            self.assertAlmostEqual(occupations[0], 4.0)
+            self.assertAlmostEqual(occupations[1], 1.0)
+            ndo = root / "ndo.fchk"
+            _write_fchk(ndo, nbasis=2, ci=(0.2, 0.0, 0.0), scf=(0.5, 0.0, 0.0))
+            natural_difference_orbitals(str(ndo), str(overlap), tmp, keyword="diff")
+            difference = _wfx_occupations(root / "diff-NDO-fchk2wfx.wfx")
+            self.assertAlmostEqual(difference[0], -0.3)
+            self.assertAlmostEqual(difference[1], 0.0)
+            (root / "xpy.txt").write_text("0.5\n")
+            (root / "xny.txt").write_text("0.5\n")
+            natural_transition_cis(str(fchk), str(root / "xpy.txt"), str(root / "xny.txt"), tmp)
+            nto = _wfx_occupations(root / "state1-NTO-fchk2wfx.wfx")
+            self.assertAlmostEqual(nto[0], 0.5 * math.sqrt(2.0))
+            self.assertAlmostEqual(nto[1], 0.5 * math.sqrt(2.0))
+
+    def test_unrestricted_density_channels(self):
+        from gpview_agent.wfx_eval import Wfx, _voxel
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "spin.wfx"
+            path.write_text(
+                "<Atomic Numbers>\n1\n</Atomic Numbers>\n"
+                "<Nuclear Charges>\n1.0\n</Nuclear Charges>\n"
+                "<Nuclear Cartesian Coordinates>\n0.0 0.0 0.0\n</Nuclear Cartesian Coordinates>\n"
+                "<Primitive Centers>\n1\n</Primitive Centers>\n"
+                "<Primitive Types>\n1\n</Primitive Types>\n"
+                "<Primitive Exponents>\n0.0\n</Primitive Exponents>\n"
+                "<Number of Electrons>\n2\n</Number of Electrons>\n"
+                "<Number of Alpha Electrons>\n1\n</Number of Alpha Electrons>\n"
+                "<Number of Beta Electrons>\n1\n</Number of Beta Electrons>\n"
+                "<Number of Occupied Molecular Orbitals>\n1\n</Number of Occupied Molecular Orbitals>\n"
+                "<Molecular Orbital Occupation Numbers>\n2.0\n0.0\n</Molecular Orbital Occupation Numbers>\n"
+                "<Molecular Orbital Energies>\n-0.2\n0.4\n</Molecular Orbital Energies>\n"
+                "<Molecular Orbital Primitive Coefficients>\n1.0\n0.0\n</Molecular Orbital Primitive Coefficients>\n"
+            )
+            wfx = Wfx(path)
+            amplitudes = {"value": [1.0], "dx": [1.0], "dy": [0.0], "dz": [0.0], "dxx": [0.0], "dyy": [0.0], "dzz": [0.0]}
+            self.assertAlmostEqual(_voxel(wfx, "density-spin", amplitudes, 1, 1, 1, 0), 2.0)
+            self.assertAlmostEqual(_voxel(wfx, "detachment", amplitudes, 1, 1, 1, 0), -0.2)
+            wfx.occupations = [3.0, 9.0]
+            wfx.coefficients = [0.0, 5.0]
+            self.assertAlmostEqual(_voxel(wfx, "gradient-beta", amplitudes, 1, 1, 1, 0), 150.0)
+            wfx.alpha_electrons = 1
+            wfx.energies = [0.5, 0.5]
+            wfx.coefficients = [1.0, 3.0]
+            self.assertAlmostEqual(_voxel(wfx, "hole-full", amplitudes, 1, 1, 1, 0), -0.25)
+            self.assertAlmostEqual(_voxel(wfx, "particle-full", amplitudes, 1, 1, 1, 0), 2.25)
+            self.assertAlmostEqual(_voxel(wfx, "transition-full", amplitudes, 1, 1, 1, 0), 1.5)
+
+    def test_cli_parses_a_request_and_lists_skills(self):
+        import io
+        from contextlib import redirect_stdout
+
+        from gpview_agent.__main__ import main, parse_request
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cube = Path(tmp) / "orbital.cub"
+            cube.write_text("x")
+            parsed = parse_request(f"square this cube {cube} --output {tmp}/out.cub")
+        self.assertEqual(parsed["message"], "square this cube")
+        self.assertTrue(parsed["paths"][0].endswith("orbital.cub"))
+        self.assertTrue(parsed["options"]["output"].endswith("out.cub"))
+        buffer = io.StringIO()
+        with redirect_stdout(buffer):
+            code = main(["--list-skills"])
+        self.assertEqual(code, 0)
+        self.assertIn("wfx-grids", buffer.getvalue())
+        self.assertIn("fchk-wavefunction", buffer.getvalue())
+
+
+def _write_fchk(path: Path, nbasis: int, contraction: float = 1.0, ci=(1.0,), scf=(0.0,)) -> None:
+    coordinates = "0.0 0.0 0.0"
+    shells = " ".join(["0"] * nbasis)
+    ones = " ".join(["1"] * nbasis)
+    exponents = " ".join(["1.0"] * nbasis)
+    contractions = " ".join([str(contraction)] * nbasis)
+    identity = []
+    for row in range(nbasis):
+        identity.extend("1.0" if row == col else "0.0" for col in range(nbasis))
+    lines = [
+        "job",
+        f"Number of atoms I {1}",
+        f"Charge I {0}",
+        f"Multiplicity I {1}",
+        f"Number of electrons I {2}",
+        f"Number of alpha electrons I {1}",
+        f"Number of beta electrons I {1}",
+        f"Number of basis functions I {nbasis}",
+        "Atomic numbers I N= 1",
+        "1",
+        "Nuclear charges R N= 1",
+        "1.0",
+        "Current cartesian coordinates R N= 3",
+        coordinates,
+        f"Shell types I N= {nbasis}",
+        shells,
+        f"Number of primitives per shell I N= {nbasis}",
+        ones,
+        f"Shell to atom map I N= {nbasis}",
+        ones,
+        f"Primitive exponents R N= {nbasis}",
+        exponents,
+        f"Contraction coefficients R N= {nbasis}",
+        contractions,
+        f"Alpha Orbital Energies R N= {nbasis}",
+        " ".join(["-0.5"] * nbasis),
+        f"Alpha MO coefficients R N= {nbasis * nbasis}",
+        " ".join(identity),
+        f"Total CI Density R N= {len(ci)}",
+        " ".join(str(value) for value in ci),
+        f"Total SCF Density R N= {len(scf)}",
+        " ".join(str(value) for value in scf),
+    ]
+    path.write_text("\n".join(lines) + "\n")
+
+
+def _wfx_occupations(path: Path) -> list[float]:
+    import re
+
+    match = re.search(
+        r"<Molecular Orbital Occupation Numbers>\s*(.*?)\s*</Molecular Orbital Occupation Numbers>",
+        path.read_text(),
+        re.S,
+    )
+    return [float(token) for token in match.group(1).split()]
+

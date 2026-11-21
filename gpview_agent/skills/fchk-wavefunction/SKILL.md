@@ -1,0 +1,32 @@
+---
+name: fchk-wavefunction
+description: Read Gaussian fchk scalars and array sections for MO, NTO, NO, and NDO setup. Use before any orbital or density cube is requested from an fchk file.
+version: 1.0.0
+metadata:
+  hermes:
+    tags: [gpview, wavefunction, fchk]
+    related_skills: [wfx-grids, rwf-extract]
+---
+
+# fchk wavefunction interface
+
+Load this skill for an fchk or fch file, molecular orbitals, natural orbitals, natural transition orbitals, or natural difference orbitals.
+
+## Steps
+
+1. Call fchk_summary. Optionally pass a section label to confirm that one array exists.
+2. Report charge, multiplicity, atoms, electrons, alpha and beta electrons, and basis functions when those scalars are present.
+3. List array sections and their lengths. Typical sections are shell types, primitive exponents, MO coefficients, and density matrices.
+4. To write the wfx, call fchk_to_wfx. Restricted closed shell writes one Alpha and Beta set. Unrestricted writes the alpha block and then the beta block. Shell types -2 and -3 are expanded with the Cartesian maps and reported as ERROR, which is what the C++ prints.
+5. Natural orbitals and natural difference orbitals need the fchk plus overlap.txt. Natural transition orbitals from CIS need the X+Y and X-Y matrices. The transition-density path needs ptdmaAO-k.txt and the overlap. Say restricted open shell is unavailable.
+6. A plain fchk summary does not evaluate a cube. Cube jobs run from the written wfx.
+
+## Pitfalls
+
+- Eigenvalue order for natural orbitals is reversed by hand in the C++ code. A later cube tool has to copy that convention, not a library default.
+- An unknown shell type in the C++ angular code falls through to an s function. Do not repeat that silently.
+
+## Verification
+
+- A requested section is either a scalar value or an array with a count.
+- The reply says grid_evaluation is not run.

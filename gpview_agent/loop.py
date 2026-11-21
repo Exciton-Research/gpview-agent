@@ -1,0 +1,270 @@
+"""Orchestrator. It delegates one specialist, shows that skill's steps, and runs the tools."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from gpview_agent.registry import registry
+from gpview_agent.router import SPECIALISTS, route
+from gpview_agent.skills_loader import load_skills, steps_of
+
+import gpview_agent.tools.cubes  # noqa: F401
+import gpview_agent.tools.series  # noqa: F401
+import gpview_agent.tools.structure  # noqa: F401
+import gpview_agent.tools.wavefunction  # noqa: F401
+
+
+def _default_output(path: str, suffix: str) -> str:
+    source = Path(path)
+    return str(source.with_name(source.stem + suffix + source.suffix))
+
+
+def _spin_job(stem: str, text: str) -> str | None:
+    if "spin" in text:
+        channel = "spin"
+    elif "alpha" in text and "beta" in text:
+        channel = "total"
+    elif "beta" in text:
+        channel = "beta"
+    elif "alpha" in text:
+        channel = "alpha"
+    elif "unrestricted" in text:
+        channel = "total"
+    else:
+        return None
+    return f"{stem}-{channel}"
+
+
+def plan(message: str, paths: list[str], options: dict) -> list[tuple[str, dict]]:
+    text = message.lower()
+    skill = options.get("skill")
+    calls: list[tuple[str, dict]] = []
+    if not paths:
+        return calls
+    first = paths[0]
+    second = paths[1] if len(paths) > 1 else options.get("other")
+    output = options.get("output")
+    if skill == "animate-naesmd":
+        calls.append(("naesmd_report", {"path": first}))
+    elif skill == "animate-xyz":
+        arguments = {"path": first}
+        if options.get("atom1") and options.get("atom2"):
+            arguments["atom1"] = options["atom1"]
+            arguments["atom2"] = options["atom2"]
+            arguments["output"] = output or _default_output(first, "-bond") + ".txt"
+        calls.append(("trajectory_report", arguments))
+    elif skill == "cube-arithmetic":
+        operation = "square"
+        for name in ("subtract", "add", "scale", "square", "angstrom_to_bohr", "bohr_to_angstrom"):
+            if name.replace("_", " ") in text or name in text:
+                operation = name
+        if "difference" in text:
+            operation = "subtract"
+        if "angstrom" in text and "bohr" in text and "to angstrom" in text:
+            operation = "bohr_to_angstrom"
+        arguments = {"operation": operation, "path": first, "output": output or _default_output(first, f"-{operation}")}
+        if operation in ("add", "subtract"):
+            if not second:
+                return [("cube_info", {"path": first})]
+            arguments["other"] = second
+        if operation == "scale":
+            if options.get("factor") is None:
+                raise ValueError("scale requires --factor")
+            arguments["factor"] = options["factor"]
+        calls.append(("cube_transform", arguments))
+    elif skill == "cube-rdg":
+        if not second:
+            raise ValueError("reduced density gradient requires a gradient cube and a density cube")
+        calls.append(("cube_rdg", {"gradient": first, "density": second, "output": output or _default_output(first, "-rdg")}))
+    elif skill in ("cube-single", "cube-pair"):
+        calls.append(("cube_info", {"path": first}))
+        if second:
+            calls.append(("cube_info", {"path": second}))
+    elif skill == "dos-spectrum":
+        kind = "lorentzian" if "lorentz" in text else options.get("kind", "gaussian")
+        calls.append(
+            (
+                "broaden_spectrum",
+                {
+                    "path": first,
+                    "output": output or _default_output(first, "-spectrum") + ".txt",
+                    "kind": kind,
+                    "sigma": options.get("sigma", 0.2),
+                    "normalize": "norm" in text,
+                },
+            )
+        )
+    elif skill == "fchk-wavefunction":
+        lowered = text
+        if "mulliken" in lowered:
+            calls.append(("fchk_mulliken", {"path": first, "output": output or _default_output(first, "-mulliken") + ".txt"}))
+        elif "coordinate" in lowered or "xyz" in lowered:
+            calls.append(("fchk_coordinates", {"path": first, "output": output or _default_output(first, "-coord") + ".xyz"}))
+        elif "wfx" in lowered or "convert" in lowered:
+            calls.append(
+                (
+                    "fchk_to_wfx",
+                    {
+                        "path": first,
+                        "output": output or str(Path(first).with_suffix(".wfx")),
+                        "unrestricted": "unrestricted" in lowered,
+                    },
+                )
+            )
+        elif "natural difference" in lowered and second:
+            calls.append(
+                (
+                    "natural_difference_orbitals",
+                    {"path": first, "overlap": second, "output": output or str(Path(first).parent), "mode": options.get("mode", "ci")},
+                )
+            )
+        elif "natural orbital" in lowered and second:
+            calls.append(
+                (
+                    "natural_orbitals",
+                    {"path": first, "overlap": second, "output": output or str(Path(first).parent), "mode": options.get("mode", "ci")},
+                )
+            )
+        else:
+            arguments = {"path": first}
+            if options.get("section"):
+                arguments["section"] = options["section"]
+            calls.append(("fchk_summary", arguments))
+    elif skill == "wfx-grids":
+        job = "orbital"
+        if "attachment" in text:
+            job = "attachment"
+        elif "detachment" in text:
+            job = "detachment"
+        elif "laplacian" in text:
+            job = _spin_job("laplacian", text) or "laplacian"
+        elif "gradient" in text:
+            job = _spin_job("gradient", text) or "gradient-norm"
+        elif "transition" in text:
+            job = "transition-full" if "full" in text else "transition"
+        elif "particle" in text and "full" in text:
+            job = "particle-full"
+        elif "hole" in text and "full" in text:
+            job = "hole-full"
+        elif "hole" in text or "particle" in text:
+            job = "hole-particle"
+        elif "density" in text:
+            job = _spin_job("density", text) or "density"
+        calls.append(
+            (
+                "wfx_to_cube",
+                {
+                    "path": first,
+                    "output": output or _default_output(first, f"-{job}") + ".cub",
+                    "job": job,
+                    "quality": options.get("quality", 2),
+                    "orbital": options.get("orbital", 1),
+                    "method": "CI" if " ci " in f" {text} " else "SCF",
+                },
+            )
+        )
+    elif skill == "rwf-extract":
+        if options.get("record") and options.get("nbasis"):
+            calls.append(
+                (
+                    "rwf_extract",
+                    {
+                        "path": first,
+                        "output": output or str(Path(first).with_suffix("")),
+                        "record": options["record"],
+                        "nbasis": options["nbasis"],
+                        "nstates": options.get("nstates", 0),
+                        "mseek": options.get("mseek", 0),
+                        "noa": options.get("noa", 0),
+                        "nob": options.get("nob", 0),
+                        "nva": options.get("nva", 0),
+                        "nvb": options.get("nvb", 0),
+                    },
+                )
+            )
+        else:
+            calls.append(("rwf_scan", {"path": first}))
+    elif skill == "transition-density":
+        if not options.get("blocks"):
+            raise ValueError("charge-transfer numbers require --blocks, the basis functions on each atom")
+        calls.append(
+            (
+                "charge_transfer_numbers",
+                {
+                    "path": first,
+                    "blocks": options["blocks"],
+                    "mode": "absolute" if "absolute" in text else "square",
+                    "output": output or _default_output(first, "-ct") + ".txt",
+                },
+            )
+        )
+    elif skill == "contour-matrix":
+        if options.get("blocks") and second:
+            tool = "mayer_bond_order"
+            if "wiberg" in text:
+                tool = "wiberg_bond_order"
+            elif "mulliken" in text:
+                tool = "mulliken_bond_order"
+            arguments = {
+                "alpha": first,
+                "overlap": second,
+                "blocks": options["blocks"],
+                "output": output or _default_output(first, f"-{tool}") + ".txt",
+            }
+            if len(paths) > 2:
+                arguments["beta"] = paths[2]
+            calls.append((tool, arguments))
+        else:
+            calls.append(("series_summary", {"path": first}))
+    else:
+        calls.append(("classify_file", {"path": first}))
+        if Path(first).suffix.lower() in {".xyz", ".gjf", ".com", ".log", ".out", ".pdb"}:
+            calls.append(("read_structure", {"path": first}))
+    return calls
+
+
+def run_request(message: str, paths: list[str], options: dict | None = None) -> dict:
+    options = dict(options or {})
+    specialist, skill_name = route(message, paths)
+    if options.get("skill"):
+        skill_name = options["skill"]
+    skills = load_skills()
+    skill = skills.get(skill_name)
+    if skill is None:
+        raise ValueError(f"missing skill {skill_name}")
+    calls = plan(message, paths, {**options, "skill": skill_name})
+    results = [{"tool": name, "result": registry.call(name, arguments)} for name, arguments in calls]
+    return {
+        "specialist": specialist,
+        "specialist_title": SPECIALISTS[specialist]["title"],
+        "purpose": SPECIALISTS[specialist]["purpose"],
+        "skill": skill_name,
+        "description": skill["description"],
+        "steps": steps_of(skill["body"]),
+        "results": results,
+    }
+
+
+def render(report: dict) -> str:
+    lines = [
+        f"Specialist: {report['specialist_title']}",
+        f"Purpose: {report['purpose']}",
+        f"Skill: {report['skill']}",
+        report["description"],
+        "",
+        "Steps:",
+    ]
+    lines.extend(report["steps"] or ["- No steps were listed."])
+    lines.append("")
+    lines.append("Tool results:")
+    if not report["results"]:
+        lines.append("- No tool ran. The request did not include an input path.")
+    for item in report["results"]:
+        result = item["result"]
+        status = "ok" if result.get("ok") else "error"
+        lines.append(f"- {item['tool']}: {status}")
+        for key, value in result.items():
+            if key == "ok":
+                continue
+            lines.append(f"    {key}: {value}")
+    return "\n".join(lines) + "\n"

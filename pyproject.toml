@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "gpview-agent"
+version = "1.2.0"
+description = "Terminal agent for the analyses in GPView 1.2."
+readme = "README.md"
+requires-python = ">=3.9"
+authors = [{name = "GPView"}]
+
+[project.scripts]
+gpview = "gpview_agent.__main__:main"
+
+[tool.setuptools.packages.find]
+include = ["gpview_agent*"]
+
+[tool.setuptools.package-data]
+gpview_agent = ["skills/*/SKILL.md", "agents/*.md"]

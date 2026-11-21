@@ -1,0 +1,222 @@
+"""Terminal interface for the GPView analysis agent."""
+
+from __future__ import annotations
+
+import shlex
+import sys
+from pathlib import Path
+
+from gpview_agent.loop import render, run_request
+from gpview_agent.router import SPECIALISTS
+from gpview_agent.skills_loader import load_skills
+
+HELP = """\
+usage: gpview [request] [files...] [options]
+       gpview
+
+With no arguments, start a session. Otherwise run one request.
+
+  gpview
+  gpview "square this cube" orbital.cub --output density.cub
+  gpview "Mayer bond order" alpha.txt overlap.txt --blocks 2,2,5
+
+A token that names an existing file or directory is an input. The other
+words are the request. Quote the request when it contains spaces.
+
+options:
+  --output PATH
+  --factor NUMBER          scale factor for a cube
+  --sigma NUMBER           broadening width, default 0.2
+  --kind gaussian|lorentzian
+  --atom1 N --atom2 N      atoms for a bond-length series, 1-based
+  --blocks LIST            basis functions per atom, for example 2,2,5
+  --section LABEL          one fchk section
+  --record N --nbasis N    one rwfdump record
+  --nstates N --quality N --orbital N
+  --skill NAME             force one skill
+  --file PATH              extra input; repeat the flag to add more
+  --json
+  --list-skills
+  --list-agents
+  -h, --help
+
+session commands:
+  /skills  /agents  /help  /quit
+"""
+
+VALUE_FLAGS = {
+    "--output",
+    "--factor",
+    "--sigma",
+    "--kind",
+    "--atom1",
+    "--atom2",
+    "--blocks",
+    "--section",
+    "--record",
+    "--nbasis",
+    "--nstates",
+    "--quality",
+    "--orbital",
+    "--skill",
+    "--file",
+}
+INT_FLAGS = {"--atom1", "--atom2", "--record", "--nbasis", "--nstates", "--quality", "--orbital"}
+FLOAT_FLAGS = {"--factor", "--sigma"}
+BANNER = """\
+GPView analysis agent
+Type a request and the input files. /skills  /agents  /help  /quit
+"""
+
+
+def parse_request(line: str) -> dict:
+    """Split one command line into a message, input paths, and options."""
+    try:
+        tokens = shlex.split(line)
+    except ValueError as exc:
+        raise ValueError(f"could not read that line: {exc}") from exc
+    options: dict = {"files": []}
+    positionals: list[str] = []
+    index = 0
+    while index < len(tokens):
+        token = tokens[index]
+        if token in {"-h", "--help"}:
+            options["help"] = True
+        elif token == "--json":
+            options["json"] = True
+        elif token == "--list-skills":
+            options["list_skills"] = True
+        elif token == "--list-agents":
+            options["list_agents"] = True
+        elif token in VALUE_FLAGS:
+            index += 1
+            if index >= len(tokens):
+                raise ValueError(f"{token} needs a value")
+            value: object = tokens[index]
+            if token in INT_FLAGS:
+                value = int(tokens[index])
+            elif token in FLOAT_FLAGS:
+                value = float(tokens[index])
+            if token == "--file":
+                options["files"].append(str(value))
+            else:
+                options[token[2:].replace("-", "_")] = value
+        elif token.startswith("-"):
+            raise ValueError(f"unknown option {token}")
+        else:
+            positionals.append(token)
+        index += 1
+    paths: list[str] = []
+    words: list[str] = []
+    for token in positionals:
+        if Path(token).exists():
+            paths.append(token)
+        else:
+            words.append(token)
+    paths.extend(options.pop("files"))
+    message = " ".join(words) or "Identify this input and run the matching analysis."
+    blocks = options.get("blocks")
+    if isinstance(blocks, str):
+        options["blocks"] = [int(part) for part in blocks.split(",") if part]
+    return {"message": message, "paths": paths, "options": options}
+
+
+def _print_skills() -> None:
+    for skill in load_skills().values():
+        print(f"{skill['name']}: {skill['description']}")
+
+
+def _print_agents() -> None:
+    for name, spec in SPECIALISTS.items():
+        print(f"{name}: {spec['purpose']} skills={', '.join(spec['skills'])}")
+
+
+def execute(parsed: dict) -> int:
+    options = parsed["options"]
+    if options.get("help"):
+        print(HELP, end="")
+        return 0
+    if options.get("list_skills"):
+        _print_skills()
+        return 0
+    if options.get("list_agents"):
+        _print_agents()
+        return 0
+    tool_options = {
+        "output": options.get("output"),
+        "factor": options.get("factor"),
+        "sigma": options.get("sigma", 0.2),
+        "kind": options.get("kind"),
+        "atom1": options.get("atom1"),
+        "atom2": options.get("atom2"),
+        "section": options.get("section"),
+        "skill": options.get("skill"),
+        "record": options.get("record"),
+        "nbasis": options.get("nbasis"),
+        "nstates": options.get("nstates", 0),
+        "quality": options.get("quality", 2),
+        "orbital": options.get("orbital", 1),
+        "blocks": options.get("blocks"),
+    }
+    try:
+        report = run_request(parsed["message"], parsed["paths"], tool_options)
+    except (OSError, ValueError) as exc:
+        print(f"gpview: {exc}", file=sys.stderr)
+        return 1
+    if options.get("json"):
+        import json
+
+        print(json.dumps(report, indent=2))
+    else:
+        print(render(report), end="")
+    return 0
+
+
+def session() -> int:
+    print(BANNER, end="")
+    while True:
+        try:
+            line = input("gpview> ")
+        except EOFError:
+            print()
+            return 0
+        except KeyboardInterrupt:
+            print()
+            continue
+        command = line.strip()
+        if not command:
+            continue
+        if command in {"/quit", "/exit", "quit", "exit"}:
+            return 0
+        if command in {"/help", "help"}:
+            print(HELP, end="")
+            continue
+        if command == "/skills":
+            _print_skills()
+            continue
+        if command == "/agents":
+            _print_agents()
+            continue
+        try:
+            execute(parse_request(command))
+        except (OSError, ValueError) as exc:
+            print(f"gpview: {exc}", file=sys.stderr)
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = list(sys.argv[1:] if argv is None else argv)
+    if not args:
+        if sys.stdin.isatty():
+            return session()
+        print(HELP, end="")
+        return 0
+    try:
+        parsed = parse_request(" ".join(shlex.quote(arg) for arg in args))
+    except (OSError, ValueError) as exc:
+        print(f"gpview: {exc}", file=sys.stderr)
+        return 2
+    return execute(parsed)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
