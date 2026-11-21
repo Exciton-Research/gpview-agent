@@ -21,7 +21,6 @@ gpview "square this orbital cube" orbital.cube --output density.cube
 gpview "reduced density gradient" gradient.cube density.cube --output rdg.cube
 gpview "broaden the DOS" energies.txt --sigma 0.2 --output dos.txt
 gpview "bond length" trajectory.xyz --atom1 1 --atom2 2
-gpview "NA-ESMD populations" /path/to/trajectory-directory
 gpview "Mayer bond order" alpha.txt overlap.txt --blocks 2,2,5
 gpview "charge transfer numbers" tdm.txt --blocks 2,2,5
 ```
@@ -34,7 +33,6 @@ Python 3.9 or later is enough. The tools use the standard library. `python3 -m g
 
 - Coordinates from xyz, Gaussian gjf, pdb, and a Gaussian log orientation block.
 - Xyz frame counts and a bond-length series.
-- A summary of one NA-ESMD directory: `gpv_geom_ang.xyz`, `gpv_en.txt`, `gpv_popu.txt`, `gpv_nact_plot.txt`, and `gpv_prob.txt`.
 - Scalar cube inspection, square, scale, add, subtract, bohr/angstrom conversion, and reduced density gradient.
 - Gaussian or Lorentzian broadening with the GPView 1000-point formula.
 - fchk section lists, wfx counts, and text rwf-dump record numbers.
@@ -42,6 +40,6 @@ Python 3.9 or later is enough. The tools use the standard library. `python3 -m g
 
 ## What the tools do not compute
 
-The wavefunction tools read fchk sections, write coordinates and Mulliken charges, expand an fchk into a wfx, build restricted natural orbitals, natural difference orbitals, and natural transition orbitals, extract text rwfdump records, and evaluate a wfx file. Cube jobs include orbital, closed-shell density, alpha, beta, total, and spin density, gradient, Laplacian, hole, particle, transition, attachment, and detachment. The unrestricted natural-orbital, NTO, and NDO twins are not converted. NAMD is out of scope. The viewer does not open FLTK or VTK windows.
+The wavefunction tools read fchk sections, write coordinates and Mulliken charges, expand an fchk into a wfx, build restricted natural orbitals, natural difference orbitals, and natural transition orbitals, extract text rwfdump records, and evaluate a wfx file. Cube jobs include orbital, closed-shell density, alpha, beta, total, and spin density, gradient, Laplacian, hole, particle, transition, attachment, and detachment. The unrestricted natural-orbital, NTO, and NDO twins are not converted. The viewer does not open FLTK or VTK windows.
 
 Restricted open-shell wavefunctions stay unsupported, matching the GPView 1.2 manual.

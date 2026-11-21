@@ -14,8 +14,8 @@ SPECIALISTS = {
     },
     "animation": {
         "title": "Animation agent",
-        "purpose": "Read xyz trajectories and one NA-ESMD result directory.",
-        "skills": ["animate-xyz", "animate-naesmd"],
+        "purpose": "Read xyz trajectories and bond-length series.",
+        "skills": ["animate-xyz"],
     },
     "cube": {
         "title": "Cube agent",
@@ -46,8 +46,6 @@ def route(message: str, paths: list[str]) -> tuple[str, str]:
     for raw in paths:
         path = Path(raw)
         kinds.append(classify(path) if path.exists() else path.suffix.lower())
-    if any(kind == "naesmd-directory" for kind in kinds) or any(word in text for word in ("na-esmd", "naesmd", "hopping", "nonadiabatic", "non-adiabatic")):
-        return "animation", "animate-naesmd"
     if any(kind == "xyz" for kind in kinds) and any(
         word in text for word in ("trajectory", "animate", "animation", "bond", "frame")
     ):

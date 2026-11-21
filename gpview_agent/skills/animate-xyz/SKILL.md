@@ -5,7 +5,7 @@ version: 1.0.0
 metadata:
   hermes:
     tags: [gpview, animation, xyz]
-    related_skills: [animate-naesmd, display-structure]
+    related_skills: [display-structure]
 ---
 
 # Animate an xyz trajectory
@@ -23,7 +23,7 @@ Load this skill for a multi-frame xyz file, a bond-length series, or an animatio
 ## Pitfalls
 
 - Atom indexes are 1-based, in the order of the xyz frame.
-- Distances use the coordinate units of the file. GPView's NA-ESMD geometry file is gpv_geom_ang.xyz, in angstroms.
+- Distances use the coordinate units of the file.
 
 ## Verification
 

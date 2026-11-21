@@ -44,9 +44,7 @@ def plan(message: str, paths: list[str], options: dict) -> list[tuple[str, dict]
     first = paths[0]
     second = paths[1] if len(paths) > 1 else options.get("other")
     output = options.get("output")
-    if skill == "animate-naesmd":
-        calls.append(("naesmd_report", {"path": first}))
-    elif skill == "animate-xyz":
+    if skill == "animate-xyz":
         arguments = {"path": first}
         if options.get("atom1") and options.get("atom2"):
             arguments["atom1"] = options["atom1"]

@@ -38,8 +38,6 @@ def classify(path: Path) -> str:
         ".qcin": "qchem-input",
     }
     if path.is_dir():
-        if (path / "gpv_en.txt").exists() or (path / "gpv_geom_ang.xyz").exists():
-            return "naesmd-directory"
         return "directory"
     if path.name.lower().endswith("rwfdump") or "rwf" in path.name.lower():
         return "gaussian-rwf-dump"

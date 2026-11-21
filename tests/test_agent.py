@@ -30,7 +30,6 @@ class AgentTests(unittest.TestCase):
             {
                 "display-structure",
                 "animate-xyz",
-                "animate-naesmd",
                 "cube-single",
                 "cube-pair",
                 "cube-arithmetic",

@@ -1,4 +1,4 @@
-"""Spectra, DOS, and NA-ESMD text series."""
+"""Spectra and DOS text series."""
 
 from __future__ import annotations
 
@@ -86,30 +86,6 @@ def series_summary(arguments: dict) -> dict:
     return ok({"path": str(path), "rows": len(rows), "columns": columns})
 
 
-def naesmd_report(arguments: dict) -> dict:
-    root = Path(arguments["path"])
-    if not root.is_dir():
-        raise ToolError("NA-ESMD input must be a directory")
-    expected = {
-        "geometry": "gpv_geom_ang.xyz",
-        "energies": "gpv_en.txt",
-        "populations": "gpv_popu.txt",
-        "couplings": "gpv_nact_plot.txt",
-        "hop_probability": "gpv_prob.txt",
-    }
-    present = {name: str(root / filename) for name, filename in expected.items() if (root / filename).exists()}
-    missing = [filename for filename in expected.values() if not (root / filename).exists()]
-    summaries = {}
-    for name, filename in present.items():
-        if name == "geometry":
-            from gpview_agent.tools.structure import trajectory_report
-
-            summaries[name] = trajectory_report({"path": filename})
-        else:
-            summaries[name] = series_summary({"path": filename})
-    return ok({"path": str(root), "present": present, "missing": missing, "series": summaries})
-
-
 def _register() -> None:
     registry.register(
         "broaden_spectrum",
@@ -131,16 +107,9 @@ def _register() -> None:
     registry.register(
         "series_summary",
         "animation",
-        "Summarize a whitespace numeric table such as gpv_en.txt, gpv_popu.txt, gpv_nact_plot.txt, or gpv_prob.txt.",
+        "Summarize a whitespace numeric table by row count and column ranges.",
         {"type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]},
         series_summary,
-    )
-    registry.register(
-        "naesmd_report",
-        "animation",
-        "Inspect one NA-ESMD directory for gpv_geom_ang.xyz, gpv_en.txt, gpv_popu.txt, gpv_nact_plot.txt, and gpv_prob.txt.",
-        {"type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]},
-        naesmd_report,
     )
 
 
