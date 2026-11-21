@@ -355,9 +355,10 @@ class AgentTests(unittest.TestCase):
             directory="~/legacy-GPView",
             model="gpt-6.2-sol",
             state="working",
-            transcript=["you  how to analyze a wavefunction"],
+            transcript=["\x01how to analyze a wavefunction"],
         )
-        self.assertIn("you  how to analyze a wavefunction", "\n".join(talking))
+        self.assertIn("how to analyze a wavefunction", "\n".join(talking))
+        self.assertTrue(any(line.startswith("\x01") for line in talking))
         self.assertNotIn("wave function analysis and visualization", "\n".join(talking))
         from gpview_agent.__main__ import resolve_model_choice
 

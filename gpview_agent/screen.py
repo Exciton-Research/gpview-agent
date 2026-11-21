@@ -35,18 +35,23 @@ def short_directory(path: Path | None = None) -> str:
 def wrap_line(line: str, width: int) -> list[str]:
     """Break one transcript line into rows that fit the screen."""
     width = max(8, width)
-    if len(line) <= width:
-        return [line]
-    rows: list[str] = []
-    rest = line
-    while len(rest) > width:
-        cut = rest.rfind(" ", 0, width + 1)
-        if cut < width // 2:
-            cut = width
-        rows.append(rest[:cut].rstrip())
-        rest = rest[cut:].lstrip()
-    rows.append(rest)
-    return rows
+    user = line.startswith("\x01")
+    body = line[1:] if user else line
+    if len(body) <= width:
+        parts = [body]
+    else:
+        parts = []
+        rest = body
+        while len(rest) > width:
+            cut = rest.rfind(" ", 0, width + 1)
+            if cut < width // 2:
+                cut = width
+            parts.append(rest[:cut].rstrip())
+            rest = rest[cut:].lstrip()
+        parts.append(rest)
+    if user:
+        return ["\x01" + part for part in parts]
+    return parts
 
 
 def transcript_window(transcript: list[str], width: int, height: int, scroll: int) -> tuple[list[str], int]:
@@ -101,7 +106,11 @@ def render_frame(
     if transcript and transcript_height > 0:
         shown, scroll = transcript_window(transcript, width, transcript_height, scroll)
         for offset, line in enumerate(shown):
-            _put(rows[body_top + offset], 1, line)
+            if line.startswith("\x01"):
+                rows[body_top + offset][0] = "\x01"
+                _put(rows[body_top + offset], 1, line[1:])
+            else:
+                _put(rows[body_top + offset], 1, line)
     elif not menu_items and body_height >= len(MARK) + 2:
         top = body_top + max(0, (body_height - len(MARK) - 2) // 2)
         for offset, line in enumerate(MARK):
@@ -144,9 +153,10 @@ class SessionView:
             sys.stdout.write("\033[?1006l\033[?1000l\033[?25h\033[?1049l")
             sys.stdout.flush()
 
-    def add(self, text: str) -> None:
+    def add(self, text: str, role: str = "agent") -> None:
+        mark = "\x01" if role == "user" else ""
         for line in str(text).splitlines() or [""]:
-            self.transcript.append(line)
+            self.transcript.append(mark + line)
         self.scroll = 0
 
     def draw(self, settings, composer: str = "", menu: list[tuple[str, str]] | None = None, menu_index: int = 0) -> None:
@@ -173,7 +183,12 @@ class SessionView:
         )
         sys.stdout.write("\033[H")
         for line in frame[:-2]:
-            painted = f"\033[7m{line}\033[0m" if line.startswith(" ▸") or line.startswith("▸") else line
+            if line.startswith("\x01"):
+                painted = "\033[36m" + line[1:] + "\033[0m"
+            elif line.startswith(" ▸") or line.startswith("▸"):
+                painted = f"\033[7m{line}\033[0m"
+            else:
+                painted = line
             sys.stdout.write("\033[2K" + painted + "\n")
         sys.stdout.write("\033[2K" + frame[-2] + "\n")
         sys.stdout.write("\033[2K\033[32m" + frame[-1] + "\033[0m")

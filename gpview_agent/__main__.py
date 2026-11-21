@@ -468,7 +468,7 @@ def session() -> int:
             intent = pending_intent or classify_intent(parsed["message"], parsed["paths"])
             pending_intent = None
             agent = choose_agent(parsed["message"], parsed["paths"], chosen_agent)
-            screen.add(f"you  {command}")
+            screen.add(command, role="user")
             screen.add(f"{intent} · {agent}")
             screen.busy = True
             screen.draw(settings)
