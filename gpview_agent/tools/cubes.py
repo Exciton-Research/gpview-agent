@@ -7,10 +7,10 @@ from pathlib import Path
 from gpview_agent.cubeio import (
     BOHR_TO_ANGSTROM,
     Cube,
+    convert_units,
     number,
     read_cube,
     same_grid,
-    scale_geometry,
     stats,
     write_cube,
 )
@@ -26,7 +26,7 @@ def _require_same(left: Cube, right: Cube) -> None:
 
 
 def cube_info(arguments: dict) -> dict:
-    cube = read_cube(arguments["path"])
+    cube = read_cube(arguments["path"], field=arguments.get("field", 1))
     nx, ny, nz = cube.counts
     return ok(
         {
@@ -42,15 +42,15 @@ def cube_info(arguments: dict) -> dict:
 
 def cube_transform(arguments: dict) -> dict:
     operation = arguments["operation"]
-    source = read_cube(arguments["path"])
+    source = read_cube(arguments["path"], field=arguments.get("field", 1))
     output = arguments["output"]
     if operation == "square":
         result = Cube(source.comments, source.natoms, source.origin, source.axes, source.atoms, [value * value for value in source.values])
     elif operation == "scale":
-        factor = float(arguments["factor"])
+        factor = number(str(arguments["factor"]))
         result = Cube(source.comments, source.natoms, source.origin, source.axes, source.atoms, [value * factor for value in source.values])
     elif operation in ("add", "subtract"):
-        other = read_cube(arguments["other"])
+        other = read_cube(arguments["other"], field=arguments.get("other_field", 1))
         _require_same(source, other)
         if operation == "add":
             values = [left + right for left, right in zip(source.values, other.values)]
@@ -58,9 +58,9 @@ def cube_transform(arguments: dict) -> dict:
             values = [left - right for left, right in zip(source.values, other.values)]
         result = Cube(source.comments, source.natoms, source.origin, source.axes, source.atoms, values)
     elif operation == "bohr_to_angstrom":
-        result = scale_geometry(source, BOHR_TO_ANGSTROM)
+        result = convert_units(source, "angstrom")
     elif operation == "angstrom_to_bohr":
-        result = scale_geometry(source, 1.0 / BOHR_TO_ANGSTROM)
+        result = convert_units(source, "bohr")
     else:
         raise ToolError(f"unknown cube operation {operation}")
     result.comments = [f"GPView agent {operation}", source.comments[1]]
@@ -105,7 +105,7 @@ def _color(value: float, low: float, high: float) -> str:
 
 
 def cube_slice(arguments: dict) -> dict:
-    cube = read_cube(arguments["path"])
+    cube = read_cube(arguments["path"], field=arguments.get("field", 1))
     nx, ny, nz = cube.counts
     plane = arguments.get("plane", "xy")
     if plane == "xy":
@@ -184,16 +184,17 @@ def view_isosurface(arguments: dict) -> dict:
     from gpview_agent.tools.molecule import _bonds, _page, _payload
     from gpview_agent.tools.structure import BY_NUMBER
 
-    cube = read_cube(arguments["path"])
+    cube = read_cube(arguments["path"], field=arguments.get("field", 1))
     atoms = []
+    unit = BOHR_TO_ANGSTROM if cube.units == "bohr" else 1.0
     for atom in cube.atoms:
         atomic_number = int(float(atom[0]))
-        coords = [number(token) * BOHR_TO_ANGSTROM for token in atom[2:]]
+        coords = [number(token) * unit for token in atom[2:]]
         atoms.append((BY_NUMBER.get(atomic_number, "X"), coords[0], coords[1], coords[2]))
     if not atoms:
         raise ToolError("cube has no atoms to draw")
-    origin = [value * BOHR_TO_ANGSTROM for value in cube.origin]
-    axes = [[component * BOHR_TO_ANGSTROM for component in vector] for _count, vector in cube.axes]
+    origin = [value * unit for value in cube.origin]
+    axes = [[component * unit for component in vector] for _count, vector in cube.axes]
     values, counts, origin, axes = _coarsen(cube.values, cube.counts, origin, axes)
     peak = max((abs(value) for value in values), default=0.0)
     surfaces = []
@@ -234,7 +235,7 @@ def _register() -> None:
         "cube_info",
         "cube",
         "Read one scalar Gaussian cube and report its grid and value range.",
-        {"type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]},
+        {"type": "object", "properties": {"path": {"type": "string"}, "field": {"type": "integer", "minimum": 1}}, "required": ["path"]},
         cube_info,
     )
     registry.register(
@@ -248,8 +249,8 @@ def _register() -> None:
                     "type": "string",
                     "enum": ["square", "scale", "add", "subtract", "bohr_to_angstrom", "angstrom_to_bohr"],
                 },
-                "path": {"type": "string"},
-                "other": {"type": "string"},
+                "path": {"type": "string"}, "field": {"type": "integer", "minimum": 1},
+                "other": {"type": "string"}, "other_field": {"type": "integer", "minimum": 1},
                 "factor": {"type": "number"},
                 "output": {"type": "string"},
             },
@@ -279,7 +280,7 @@ def _register() -> None:
         {
             "type": "object",
             "properties": {
-                "path": {"type": "string"},
+                "path": {"type": "string"}, "field": {"type": "integer", "minimum": 1},
                 "output": {"type": "string"},
                 "plane": {"type": "string", "enum": ["xy", "xz", "yz"]},
                 "index": {"type": "integer"},
@@ -294,7 +295,7 @@ def _register() -> None:
         "Write a browser page that draws a cube isosurface around the molecule. The page has a level slider.",
         {
             "type": "object",
-            "properties": {"path": {"type": "string"}, "output": {"type": "string"}},
+            "properties": {"path": {"type": "string"}, "field": {"type": "integer", "minimum": 1}, "output": {"type": "string"}},
             "required": ["path"],
         },
         view_isosurface,

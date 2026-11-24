@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-import math
 from pathlib import Path
 
+from gpview.spectra import broaden, spectral_peaks
 from gpview_agent.registry import ToolError, ok, registry
 
 
@@ -27,37 +27,11 @@ def _rows(path: Path) -> list[list[float]]:
 
 
 def broaden_spectrum(arguments: dict) -> dict:
-    rows = _rows(Path(arguments["path"]))
-    energies = [row[0] for row in rows]
-    sigma = float(arguments.get("sigma", 0.2))
-    if sigma <= 1.0e-10:
-        sigma = 0.01
+    energies, weights = spectral_peaks(arguments["path"], spectrum=bool(arguments.get("spectrum", False)))
+    sigma = float(arguments.get("sigma", 0.01))
     kind = arguments.get("kind", "gaussian")
     normalize = bool(arguments.get("normalize", False))
-    low = min(energies)
-    high = max(energies)
-    span = high - low
-    low -= span * sigma + 0.1
-    high += span * sigma + 0.1
-    count = 1000
-    ys = []
-    xs = []
-    for index in range(count):
-        position = low + (high - low) * index / count
-        total = 0.0
-        for energy in energies:
-            delta = position - energy
-            if kind == "lorentzian":
-                total += sigma * sigma / (delta * delta + sigma * sigma)
-            elif kind == "gaussian":
-                total += math.exp(-(delta * delta) / (2.0 * sigma * sigma))
-            else:
-                raise ToolError("kind must be gaussian or lorentzian")
-        xs.append(position)
-        ys.append(total)
-    if normalize:
-        peak = max(ys) or 1.0
-        ys = [value / peak for value in ys]
+    xs, ys = broaden(energies, weights, sigma, kind, normalize)
     output = arguments["output"]
     body = [f"{x:16.8f} {y:16.8e}" for x, y in zip(xs, ys)]
     Path(output).write_text("\n".join(body) + "\n")
@@ -66,7 +40,7 @@ def broaden_spectrum(arguments: dict) -> dict:
             "output": output,
             "kind": kind,
             "sigma": sigma,
-            "points": count,
+            "points": len(xs),
             "peaks": len(energies),
             "minimum": min(ys),
             "maximum": max(ys),
@@ -90,7 +64,7 @@ def _register() -> None:
     registry.register(
         "broaden_spectrum",
         "spectra",
-        "Broaden a one-column energy list with the GPView Gaussian or Lorentzian sum on 1000 points.",
+        "Broaden DOS energies or a spectrum using the shared GPView 1000-point kernels. Set spectrum for energy/oscillator-strength rows or Gaussian excited states.",
         {
             "type": "object",
             "properties": {
@@ -99,6 +73,7 @@ def _register() -> None:
                 "kind": {"type": "string", "enum": ["gaussian", "lorentzian"]},
                 "sigma": {"type": "number"},
                 "normalize": {"type": "boolean"},
+                "spectrum": {"type": "boolean"},
             },
             "required": ["path", "output"],
         },

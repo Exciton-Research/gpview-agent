@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from typing import Any, Callable
+from numpy.linalg import LinAlgError
 
 
 class ToolError(Exception):
@@ -82,7 +83,7 @@ class Registry:
             result = item["handler"](arguments)
         except ToolError as exc:
             return fail(exc.message)
-        except (OSError, ValueError, KeyError, IndexError, ZeroDivisionError) as exc:
+        except (OSError, ValueError, KeyError, IndexError, ZeroDivisionError, LinAlgError) as exc:
             return fail(str(exc))
         if not isinstance(result, dict):
             return fail(f"{name} returned a non-object")

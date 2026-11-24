@@ -121,8 +121,9 @@ def plan(message: str, paths: list[str], options: dict) -> list[tuple[str, dict]
                     "path": first,
                     "output": output or _default_output(first, "-spectrum") + ".txt",
                     "kind": kind,
-                    "sigma": options.get("sigma", 0.2),
+                    "sigma": options.get("sigma", 0.01),
                     "normalize": "norm" in text,
+                    "spectrum": "spectrum" in text or "absorption" in text,
                 },
             )
         )
@@ -164,7 +165,8 @@ def plan(message: str, paths: list[str], options: dict) -> list[tuple[str, dict]
                         "path": first,
                         "overlap": second,
                         "output": output or str(Path(first).parent),
-                        "mode": "unrestricted" if "unrestricted" in lowered else options.get("mode", "ci"),
+                        "mode": "unrestricted" if "unrestricted" in lowered else options.get("mode") or "ci",
+                        "nstates": options.get("nstates", 1),
                     },
                 )
             )
@@ -176,7 +178,8 @@ def plan(message: str, paths: list[str], options: dict) -> list[tuple[str, dict]
                         "path": first,
                         "overlap": second,
                         "output": output or str(Path(first).parent),
-                        "mode": "unrestricted" if "unrestricted" in lowered else options.get("mode", "ci"),
+                        "mode": "unrestricted" if "unrestricted" in lowered else options.get("mode") or "ci",
+                        "nstates": options.get("nstates", 1),
                     },
                 )
             )
@@ -245,13 +248,23 @@ def plan(message: str, paths: list[str], options: dict) -> list[tuple[str, dict]
     elif skill == "transition-density":
         if not options.get("blocks"):
             raise ValueError("charge-transfer numbers require --blocks, the basis functions on each atom")
+        mode = options.get("mode") or ("diagonal" if "diagonal" in text else
+               "rms" if "sqrt" in text or "rms" in text else
+               "absolute" if "absolute" in text else "square" if "square" in text else
+               "sctnm" if "sctnm" in text else "charge-transfer")
+        overlap = options.get("overlap") or second
+        if mode in ("charge-transfer", "sctnm") and not overlap:
+            raise ValueError("charge transfer requires an AO overlap matrix; supply a second input or --overlap")
         calls.append(
             (
                 "charge_transfer_numbers",
                 {
                     "path": first,
                     "blocks": options["blocks"],
-                    "mode": "diagonal" if "diagonal" in text else "rms" if "sqrt" in text or "rms" in text else "absolute" if "absolute" in text else "square",
+                    "mode": mode,
+                    "overlap": overlap,
+                    "atomic_numbers": options.get("atomic_numbers"),
+                    "heavy": options.get("heavy", False),
                     "output": output or _default_output(first, "-ct") + ".txt",
                 },
             )

@@ -61,10 +61,14 @@ words are the request. Quote the request when it contains spaces.
 options:
   --output PATH
   --factor NUMBER          scale factor for a cube
-  --sigma NUMBER           broadening width, default 0.2
+  --sigma NUMBER           broadening width, default 0.01
   --kind gaussian|lorentzian
   --atom1 N --atom2 N      atoms for a bond-length series, 1-based
   --blocks LIST            basis functions per atom, for example 2,2,5
+  --overlap PATH           AO overlap matrix for charge transfer
+  --mode NAME              charge-transfer, sctnm, square, rms, absolute, diagonal
+  --atomic-numbers LIST    atomic numbers for heavy-atom charge transfer
+  --heavy                  keep only heavy atoms in charge transfer
   --section LABEL          one fchk section
   --record N --nbasis N    one rwfdump record
   --nstates N --quality N --orbital N
@@ -92,6 +96,9 @@ VALUE_FLAGS = {
     "--atom1",
     "--atom2",
     "--blocks",
+    "--overlap",
+    "--mode",
+    "--atomic-numbers",
     "--section",
     "--record",
     "--nbasis",
@@ -247,6 +254,8 @@ def parse_request(line: str) -> dict:
             options["help"] = True
         elif token == "--json":
             options["json"] = True
+        elif token == "--heavy":
+            options["heavy"] = True
         elif token == "--list-skills":
             options["list_skills"] = True
         elif token == "--list-agents":
@@ -281,6 +290,8 @@ def parse_request(line: str) -> dict:
     blocks = options.get("blocks")
     if isinstance(blocks, str):
         options["blocks"] = [int(part) for part in blocks.split(",") if part]
+    if isinstance(options.get("atomic_numbers"), str):
+        options["atomic_numbers"] = [int(part) for part in options["atomic_numbers"].split(",") if part]
     return {"message": message, "paths": paths, "options": options}
 
 
@@ -308,18 +319,22 @@ def execute(parsed: dict) -> int:
     tool_options = {
         "output": options.get("output"),
         "factor": options.get("factor"),
-        "sigma": options.get("sigma", 0.2),
-        "kind": options.get("kind"),
+        "sigma": options.get("sigma", 0.01),
+        "kind": options.get("kind", "gaussian"),
         "atom1": options.get("atom1"),
         "atom2": options.get("atom2"),
         "section": options.get("section"),
         "skill": options.get("skill"),
         "record": options.get("record"),
         "nbasis": options.get("nbasis"),
-        "nstates": options.get("nstates", 0),
+        "nstates": options.get("nstates", 1),
         "quality": options.get("quality", 2),
         "orbital": options.get("orbital", 1),
         "blocks": options.get("blocks"),
+        "overlap": options.get("overlap"),
+        "mode": options.get("mode"),
+        "atomic_numbers": options.get("atomic_numbers"),
+        "heavy": options.get("heavy", False),
     }
     settings = load_settings(options.get("model"), options.get("provider"))
     if settings.ready:

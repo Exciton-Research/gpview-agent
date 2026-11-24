@@ -19,7 +19,7 @@ Load this skill for square, scale, add, subtract, sum, difference, bohr, or angs
 3. Scale requires factor. Add and subtract require a second cube.
 4. Refuse binary operations when the signed grid counts, origin, or axis vectors differ.
 5. Report the output path, voxel count, minimum, and maximum.
-6. Unit conversion multiplies or divides coordinates by 0.52917720859 and leaves scalar values unchanged.
+6. Unit conversion uses 0.529177210903 angstrom per bohr, leaves scalar values unchanged and updates grid-count signs: positive for bohr, negative for angstrom. Converting to the existing units leaves the geometry unchanged.
 
 ## Pitfalls
 
