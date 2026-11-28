@@ -52,20 +52,35 @@ def classify(path: Path) -> str:
 
 def _xyz_frames(text: str) -> list[list[tuple[str, float, float, float]]]:
     frames: list[list[tuple[str, float, float, float]]] = []
-    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    lines = text.splitlines()
     index = 0
     while index < len(lines):
+        if not lines[index].strip():
+            index += 1
+            continue
+        frame_number = len(frames) + 1
         try:
-            count = int(lines[index].split()[0])
-        except ValueError:
-            break
+            count = int(lines[index].strip())
+        except ValueError as exc:
+            raise ToolError(f"xyz frame {frame_number} has an invalid atom count") from exc
+        if count <= 0:
+            raise ToolError(f"xyz frame {frame_number} must have a positive atom count")
+        if index + 2 + count > len(lines):
+            raise ToolError(f"xyz frame {frame_number} ended early")
+        # The comment line is required, but may be empty. Do not discard it.
         index += 2
         atoms = []
-        for _ in range(count):
-            if index >= len(lines):
-                raise ToolError("xyz frame ended early")
+        for atom_number in range(1, count + 1):
             parts = lines[index].split()
-            atoms.append((parts[0], float(parts[1]), float(parts[2]), float(parts[3])))
+            if len(parts) < 4:
+                raise ToolError(f"xyz frame {frame_number}, atom {atom_number} needs three coordinates")
+            try:
+                coordinates = tuple(float(value.replace("D", "E").replace("d", "e")) for value in parts[1:4])
+            except ValueError as exc:
+                raise ToolError(f"xyz frame {frame_number}, atom {atom_number} has an invalid coordinate") from exc
+            if not all(math.isfinite(value) for value in coordinates):
+                raise ToolError(f"xyz frame {frame_number}, atom {atom_number} has a non-finite coordinate")
+            atoms.append((parts[0], *coordinates))
             index += 1
         frames.append(atoms)
     if not frames:

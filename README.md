@@ -56,6 +56,8 @@ Spectral broadening defaults to sigma 0.01 in both interfaces; nonpositive or no
 - fchk section lists, wfx counts, and text rwf-dump record numbers.
 - Mayer bond orders and atom-blocked charge-transfer numbers.
 
+XYZ inputs accept blank frame comments and Fortran `D` coordinate exponents. Malformed, truncated, or nonfinite coordinate records are rejected before a trajectory output is written.
+
 ## Wavefunction calculations and limits
 
 The wavefunction tools read fchk sections, write coordinates and Mulliken charges, and expand an fchk into a wfx. Natural orbitals, natural difference orbitals, and natural transition orbitals are built for both restricted and unrestricted wavefunctions. Cube jobs include orbital density, the closed-shell density, and alpha, beta, total, and spin density, plus the gradient, Laplacian, hole, particle, transition, attachment, and detachment, including the alpha, beta, total, and spin forms of those last five. Text rwfdump records are extracted and a wfx file can be evaluated on a grid. The picture is a browser page. It does not open FLTK or VTK windows.
@@ -68,4 +70,6 @@ The preceding NAMD exclusion applies to this agent. The separate `gpview-view` f
 
 From this directory, run `python -m unittest discover -s tests -v`. The consistency tests compare the agent with `gpview-analyze` and the core API on the same inputs, including nonorthogonal overlap, mixed MO coefficients, distinct spin blocks and weighted spectra.
 
-The core wheel now includes independent PySCF reference data for H2, water and unrestricted OH. Agent regression tests check these real-molecule conversions and bond orders. The [shared CI checks](../gpview/ci/README.md) build and install both wheels, run their tests on Python 3.10/3.12/3.14, and exercise complete FCHK → analysis → cube → browser-preview workflows. A Chromium job checks the generated pages; a separate job includes desktop visualization. Reports distinguish sampled cube integrals from all-space electron counts. If the companion repository is private, CI needs the read-only `GPVIEW_CI_TOKEN` secret described in the linked instructions.
+The core wheel includes independent PySCF reference data for H2, water and unrestricted OH. Agent regression tests check these real-molecule conversions and bond orders. For local installed-package verification, the core's `ci/run_unit_tests.py` and `ci/check_wheels.py` scripts test both installed packages and exercise complete FCHK → analysis → cube → browser-preview workflows. The optional `ci/check_previews.mjs` script checks the generated pages in Chromium. Reports distinguish sampled cube integrals from all-space electron counts.
+
+Development and verification run locally. This repository must not contain `.github/workflows/` or create bot-authored commits. Commit completed changes with the existing Git identity; push directly to `main` only when requested.
