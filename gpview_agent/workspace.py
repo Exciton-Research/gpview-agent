@@ -13,7 +13,7 @@ _cwd: Path | None = None
 _ready = False
 _approver = None
 
-_PATH_KEYS = {"path", "output", "gradient", "density", "overlap"}
+_PATH_KEYS = {"path", "output", "gradient", "density", "overlap", "other", "alpha", "beta", "x_plus_y", "x_minus_y"}
 _GLOBAL = {
     "sudo",
     "su",
@@ -121,10 +121,15 @@ def guard_arguments(arguments: dict) -> None:
         if key not in _PATH_KEYS or not isinstance(value, str) or not value.strip():
             continue
         path = Path(value)
-        if not path.is_absolute() and not value.startswith(("~", "/", "../")):
-            continue
         if not inside(path):
             _authorize(f"{key} is outside the current folder: {path}")
+
+
+def resolve_arguments(arguments: dict) -> dict:
+    """Scientific tools follow the same directory as the shell, including symlinks."""
+    return {key: str(_resolve(Path(value), shell_cwd()))
+            if key in _PATH_KEYS and isinstance(value, str) and value.strip() else value
+            for key, value in arguments.items()}
 
 
 def guard_command(command: str, cwd: Path) -> None:

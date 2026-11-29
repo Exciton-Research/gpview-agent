@@ -76,14 +76,20 @@ class Registry:
         item = self._tools.get(name)
         if item is None:
             return fail(f"unknown tool {name}")
+        if not isinstance(arguments, dict):
+            return fail('tool arguments must be an object')
+        missing = [key for key in item['parameters'].get('required', []) if arguments.get(key) is None]
+        if missing:
+            return fail('missing required arguments: '+', '.join(missing))
         try:
-            from gpview_agent.workspace import guard_arguments
+            from gpview_agent.workspace import guard_arguments, resolve_arguments
 
+            arguments = resolve_arguments(arguments)
             guard_arguments(arguments)
             result = item["handler"](arguments)
         except ToolError as exc:
             return fail(exc.message)
-        except (OSError, ValueError, KeyError, IndexError, ZeroDivisionError, LinAlgError) as exc:
+        except (OSError, ValueError, TypeError, OverflowError, KeyError, IndexError, ZeroDivisionError, LinAlgError) as exc:
             return fail(str(exc))
         if not isinstance(result, dict):
             return fail(f"{name} returned a non-object")

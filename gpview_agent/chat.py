@@ -173,7 +173,7 @@ def user_message(text: str, paths: list[str], options: dict) -> str:
     return "\n\n".join(part for part in parts if part)
 
 
-def converse(messages: list[dict], complete, limit: int = 12, on_tool=None, on_note=None, use_tools: bool = True) -> dict:
+def converse(messages: list[dict], complete, limit: int = 12, on_tool=None, on_note=None, use_tools: bool = True, on_start=None) -> dict:
     """Run tool calls until the model answers. `complete(messages, tools)` returns one assistant message."""
     from gpview_agent.context import compress
 
@@ -195,15 +195,32 @@ def converse(messages: list[dict], complete, limit: int = 12, on_tool=None, on_n
         messages.append(record)
         if not calls:
             return {"reply": message.get("content") or "", "results": results}
-        for call in calls:
+        for index, call in enumerate(calls):
             function = call.get("function") or {}
             name = function.get("name", "")
             raw = function.get("arguments") or "{}"
-            arguments = json.loads(raw) if isinstance(raw, str) else raw
-            result = registry.call(name, arguments if isinstance(arguments, dict) else {})
+            arguments = None
+            try:
+                arguments = json.loads(raw) if isinstance(raw, str) else raw
+                if not isinstance(arguments, dict):
+                    raise ValueError('tool arguments must be an object')
+                if not use_tools:
+                    result = {'ok': False, 'error': 'Tools are disabled for this explanation or plan.'}
+                else:
+                    if on_start:
+                        on_start(name, arguments)
+                    result = registry.call(name, arguments)
+            except (ValueError, TypeError) as exc:
+                result = {'ok': False, 'error': f'Invalid tool arguments: {exc}'}
+            except KeyboardInterrupt:
+                # Every issued call needs a response before another user turn.
+                for pending in calls[index:]:
+                    pending_name = (pending.get('function') or {}).get('name', '')
+                    messages.append({'role': 'tool', 'tool_call_id': pending.get('id', pending_name),
+                                     'name': pending_name,
+                                     'content': json.dumps({'ok': False, 'cancelled': True, 'error': 'Cancelled by user'})})
+                raise
             results.append({"tool": name, "arguments": arguments, "result": result})
-            if on_tool:
-                on_tool(name, result)
             messages.append(
                 {
                     "role": "tool",
@@ -212,6 +229,8 @@ def converse(messages: list[dict], complete, limit: int = 12, on_tool=None, on_n
                     "content": json.dumps(result),
                 }
             )
+            if on_tool:
+                on_tool(name, result)
     raise ModelError(f"the model did not finish within {limit} tool rounds")
 
 

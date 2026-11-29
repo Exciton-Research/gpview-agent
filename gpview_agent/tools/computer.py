@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import shlex
+import os
+import signal
 import subprocess
 from pathlib import Path
 
@@ -21,6 +23,8 @@ def bash(arguments: dict) -> dict:
     cwd = shell_cwd()
     if arguments.get("cwd"):
         requested = Path(str(arguments["cwd"])).expanduser()
+        if not requested.is_absolute():
+            requested = cwd / requested
         if not requested.is_dir():
             raise ToolError(f"not a directory: {requested}")
         guard_command(f"cd {shlex.quote(str(requested))}", cwd)
@@ -28,18 +32,31 @@ def bash(arguments: dict) -> dict:
         cwd = shell_cwd()
     guard_command(command, cwd)
     timeout = min(int(arguments.get("timeout", 60)), 120)
+    if timeout < 1:
+        raise ToolError('timeout must be at least 1 second')
+    if not Path('/bin/bash').is_file():
+        raise ToolError('The bash tool requires /bin/bash on Linux or macOS. Scientific tools work without bash.')
     wrapped = f"{command}\n__rc=$?\nprintf '\\n__GPVIEW_CWD__%s\\n' \"$PWD\"\nexit $__rc"
-    try:
-        completed = subprocess.run(
+    process = subprocess.Popen(
             ["/bin/bash", "-lc", wrapped],
             cwd=cwd,
             text=True,
-            capture_output=True,
-            timeout=timeout,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            start_new_session=True,
         )
-    except subprocess.TimeoutExpired as exc:
-        raise ToolError(f"command timed out after {timeout}s") from exc
-    output = completed.stdout + completed.stderr
+    try:
+        stdout, stderr = process.communicate(timeout=timeout)
+    except (subprocess.TimeoutExpired, KeyboardInterrupt) as exc:
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        process.communicate()
+        if isinstance(exc, KeyboardInterrupt):
+            raise
+        raise ToolError(f"command timed out after {timeout}s; the process group was stopped") from exc
+    output = stdout + stderr
     marker = "\n__GPVIEW_CWD__"
     if marker in output:
         output, _, tail = output.rpartition(marker)
@@ -50,7 +67,9 @@ def bash(arguments: dict) -> dict:
         {
             "command": command,
             "cwd": str(shell_cwd()),
-            "code": completed.returncode,
+            'ok': process.returncode == 0,
+            **({'error': f'command exited with status {process.returncode}'} if process.returncode else {}),
+            "code": process.returncode,
             "output": output[:8000],
         }
     )
