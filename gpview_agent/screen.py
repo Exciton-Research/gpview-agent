@@ -105,6 +105,7 @@ def render_frame(
 ) -> list[str]:
     width = max(20, width)
     height = max(8, height)
+    directory, model, composer = plain(directory), plain(model), plain(composer)
     rows = [[" "] * width for _ in range(height)]
     _put(rows[0], 1, f"GPView  {version}")
     title = f"GPView  {version}"

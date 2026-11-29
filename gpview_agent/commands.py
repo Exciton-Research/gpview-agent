@@ -15,6 +15,9 @@ COMMANDS = (
     ("/key", "add the API key for this model"),
     ("/gateway", "show Slack and the inbox gateway"),
     ("/skills", "show the steps each agent follows"),
+    ('/history', 'list recent jobs in this folder'),
+    ('/results', 'show output files: /results [job id]'),
+    ('/files', 'list scientific inputs in the current directory'),
     ("/clear", "start a new conversation"),
     ("/quit", "leave"),
 )

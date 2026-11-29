@@ -53,7 +53,7 @@ Talk to the same agent from Slack or another tool:
   gpview gateway
   gpview gateway install
 
-Without a key, one-shot requests fall back to keyword routing.
+Without a key, one-shot and interactive requests use local keyword routing.
 
 A token that names an existing file or directory is an input. The other
 words are the request. Quote the request when it contains spaces.
@@ -82,11 +82,13 @@ options:
   --json
   --list-skills
   --list-agents
+  --version
   -h, --help
 
 session commands:
   /model              list models; the key is requested after you choose one
   /key  /provider gpt|claude
+  /history  /results [job id]  /files
   /skills  /agents  /clear  /help  /quit
 """
 
@@ -153,7 +155,8 @@ def _agent_brief(agent: str, skill_name: str | None = None) -> str:
     return "\n".join(lines)
 
 
-def _run_chat(parsed: dict, settings, messages: list[dict], write=print, intent: str = "act", agent: str | None = None) -> int:
+def _run_chat(parsed: dict, settings, messages: list[dict], write=print, intent: str = "act", agent: str | None = None,
+              on_start=None, on_result=None) -> int:
     from gpview_agent.workspace import prepare, ready
 
     if not ready():
@@ -171,6 +174,14 @@ def _run_chat(parsed: dict, settings, messages: list[dict], write=print, intent:
         text += "\n" + brief
     ran_examples = False
     ran_job = False
+    statuses = {}
+
+    def on_tool(name, result):
+        statuses[name] = bool(result.get('ok'))
+        if on_result:
+            on_result(name, result)
+        write(_tool_text(name, result))
+
     if intent in {"act", "fix"}:
         from gpview_agent.tools.gaussian import job_for_message
 
@@ -178,8 +189,10 @@ def _run_chat(parsed: dict, settings, messages: list[dict], write=print, intent:
         if spec:
             from gpview_agent.registry import registry
 
+            if on_start:
+                on_start('gaussian_job', spec)
             result = registry.call("gaussian_job", spec)
-            write(_tool_text("gaussian_job", result))
+            on_tool('gaussian_job', result)
             ran_job = True
             text += (
                 "\ngaussian_job already ran. Report the gjf path and the log path from that result. "
@@ -188,12 +201,11 @@ def _run_chat(parsed: dict, settings, messages: list[dict], write=print, intent:
             )
     if intent in {"act", "fix"} and skill_name == "molecule-examples" and not parsed["paths"]:
         try:
-            report = run_request(parsed["message"], [], {"skill": skill_name, "output": parsed["options"].get("output")})
+            report = run_request(parsed["message"], [], {"skill": skill_name, "output": parsed["options"].get("output")},
+                                 on_start=on_start, on_tool=on_tool)
         except (OSError, ValueError) as exc:
             write(f"gpview: {exc}")
             return 1
-        for item in report["results"]:
-            write(_tool_text(item["tool"], item["result"]))
         ran_examples = True
         text += (
             "\nshow_examples already ran. Repeat the index link and each molecule link in plain text. "
@@ -221,9 +233,6 @@ def _run_chat(parsed: dict, settings, messages: list[dict], write=print, intent:
         )
     messages.append({"role": "user", "content": text})
 
-    def on_tool(name: str, result: dict) -> None:
-        write(_tool_text(name, result))
-
     try:
         outcome = converse(
             messages,
@@ -231,6 +240,7 @@ def _run_chat(parsed: dict, settings, messages: list[dict], write=print, intent:
             on_tool=on_tool,
             on_note=write,
             use_tools=intent in {"act", "fix"} and not ran_examples and not ran_job,
+            on_start=on_start,
         )
     except (OSError, ValueError, ModelError) as exc:
         write(f"gpview: {exc}")
@@ -239,7 +249,29 @@ def _run_chat(parsed: dict, settings, messages: list[dict], write=print, intent:
         write(json.dumps({"model": settings.model, **outcome}, indent=2))
     elif outcome["reply"]:
         write(outcome["reply"])
-    return 0
+    return int(any(not success for success in statuses.values()))
+
+
+def _run_offline(parsed, write=print, intent='act', on_start=None, on_result=None):
+    """Run the same registered tools without a model or a network connection."""
+    if intent in ('plan', 'answer'):
+        from gpview_agent.loop import plan
+        agent, skill = route(parsed['message'], parsed['paths'])
+        skill = parsed['options'].get('skill') or ('geometry-measurement' if parsed['options'].get('atoms') else skill)
+        spec = load_skills()[skill]
+        write(f"Offline {intent} · {agent}\n{spec['description']}")
+        for step in steps_of(spec['body']):
+            write(step)
+        if intent == 'plan':
+            calls = plan(parsed['message'], parsed['paths'], {**parsed['options'], 'skill': skill})
+            for name, arguments in calls:
+                write(f'{name}: {json.dumps(arguments)}')
+        write('No tools ran. Use /act to run this request.')
+        return 0
+    report = run_request(parsed['message'], parsed['paths'], parsed['options'],
+                         on_start=on_start, on_tool=on_result)
+    write(json.dumps(report, indent=2) if parsed['options'].get('json') else render(report).rstrip())
+    return int(not report['results'] or any(not item['result'].get('ok') for item in report['results']))
 
 
 def parse_request(line: str) -> dict:
@@ -283,9 +315,13 @@ def parse_request(line: str) -> dict:
         index += 1
     paths: list[str] = []
     words: list[str] = []
+    from gpview_agent.workspace import shell_cwd
     for token in positionals:
-        if Path(token).exists():
-            paths.append(token)
+        path = Path(token).expanduser()
+        candidate = path if path.is_absolute() else shell_cwd()/path
+        file_suffix = path.suffix.lower() in {'.xyz', '.pdb', '.gjf', '.com', '.fchk', '.fch', '.wfx', '.cub', '.cube', '.log', '.out', '.txt', '.rwf'}
+        if candidate.exists() or (' ' not in token and file_suffix):
+            paths.append(str(candidate))
         else:
             words.append(token)
     paths.extend(options.pop("files"))
@@ -321,43 +357,16 @@ def execute(parsed: dict) -> int:
     if options.get("list_agents"):
         _print_agents()
         return 0
-    tool_options = {
-        "output": options.get("output"),
-        "factor": options.get("factor"),
-        "sigma": options.get("sigma", 0.01),
-        "kind": options.get("kind", "gaussian"),
-        "atom1": options.get("atom1"),
-        "atom2": options.get("atom2"),
-        "section": options.get("section"),
-        "skill": options.get("skill"),
-        "record": options.get("record"),
-        "nbasis": options.get("nbasis"),
-        "nstates": options.get("nstates", 1),
-        "quality": options.get("quality", 2),
-        "orbital": options.get("orbital", 1),
-        "blocks": options.get("blocks"),
-        "overlap": options.get("overlap"),
-        "mode": options.get("mode"),
-        "atomic_numbers": options.get("atomic_numbers"),
-        "heavy": options.get("heavy", False),
-        'atoms': options.get('atoms'), 'frame': options.get('frame', 1),
-        'job': options.get('job'), 'engine': options.get('engine', 'numpy'),
-        'batch_size': options.get('batch_size', 1024),
-    }
     settings = load_settings(options.get("model"), options.get("provider"))
     if settings.ready:
         messages = [{"role": "system", "content": system_prompt()}]
         return _run_chat(parsed, settings, messages)
     try:
-        report = run_request(parsed["message"], parsed["paths"], tool_options)
+        return _run_offline(parsed)
     except (OSError, ValueError) as exc:
         print(f"gpview: {exc}", file=sys.stderr)
         return 1
-    if options.get("json"):
-        print(json.dumps(report, indent=2))
-    else:
-        print(render(report), end="")
-    return 0
+
 
 
 MODELS = (
@@ -438,6 +447,10 @@ def _shortcuts() -> str:
             "  /fix         repair a failed step",
             "  /model       choose the model",
             "  /effort      low, medium, or high",
+            "  /history     recent jobs. /results [id] lists their output files.",
+            "  /files       scientific inputs in the current directory.",
+            "  ctrl-p/n     recall previous commands. Left/right, Home/End edit the line.",
+            "  ctrl-c       cancel the current request and return to the prompt.",
             "  /gateway     Slack and the inbox. Setup is gpview gateway setup.",
             "  pgup pgdn    scroll the conversation. Up and down do the same when the line is empty.",
             "  drag         select text in the chat and copy it with the terminal.",
@@ -458,6 +471,8 @@ def session() -> int:
     messages = [{"role": "system", "content": system_prompt()}]
     pending_intent = None
     chosen_agent = None
+    last_failed = None
+    history = None
     with SessionView(__version__) as screen:
         def say(text: str) -> None:
             screen.add(text)
@@ -472,6 +487,8 @@ def session() -> int:
             say(f"Cannot create logs/ and experiments/ in this folder: {exc}")
             folder = None
         if folder is not None:
+            from gpview_agent.jobs import JobHistory
+            history = JobHistory(folder)
             set_approver(lambda reason: screen.confirm(settings, reason))
             say(f"Working in {folder}. Logs go in logs/. Experiments go in experiments/.")
 
@@ -501,6 +518,22 @@ def session() -> int:
 
                 say(status_text())
                 continue
+            if command == '/history':
+                say(history.describe() if history else 'Job history is unavailable in this folder.')
+                continue
+            if command == '/results' or command.startswith('/results '):
+                identifier = command[len('/results'):].strip() or 'latest'
+                say(history.describe(identifier) if history else 'Job history is unavailable in this folder.')
+                continue
+            if command == '/files':
+                from gpview_agent.workspace import shell_cwd
+                extensions = {'.xyz', '.pdb', '.gjf', '.com', '.fchk', '.fch', '.wfx', '.cub', '.cube', '.log', '.out', '.txt', '.rwf'}
+                try:
+                    files = sorted(p.name for p in shell_cwd().iterdir() if p.is_file() and p.suffix.lower() in extensions)
+                    say(str(shell_cwd())+'\n'+('\n'.join(files[:100]) if files else 'No scientific inputs in this directory.'))
+                except OSError as exc:
+                    say(f'gpview: {exc}')
+                continue
             if command == "/clear":
                 messages[:] = [{"role": "system", "content": system_prompt()}]
                 pending_intent = None
@@ -520,8 +553,11 @@ def session() -> int:
                 pending_intent = route_name[1:]
                 rest = command[len(route_name):].strip()
                 if not rest:
-                    say(f"Next request will {pending_intent}.")
-                    continue
+                    if pending_intent == 'fix' and last_failed:
+                        rest = last_failed
+                    else:
+                        say('No failed request to retry.' if pending_intent == 'fix' else f"Next request will {pending_intent}.")
+                        continue
                 command = rest
             agent_name = command.split(" ", 1)[0][1:]
             if command.startswith("/") and agent_name in SPECIALISTS:
@@ -582,38 +618,49 @@ def session() -> int:
             if command.startswith("/") and command.split()[0].count("/") == 1:
                 say("Unknown command. Type / to list commands, or ? for help.")
                 continue
-            if not settings.ready:
-                say("Use /model to choose a model.")
+            try:
+                parsed = parse_request(command)
+            except ValueError as exc:
+                say(f'gpview: {exc}')
                 continue
-            parsed = parse_request(command)
             intent = pending_intent or classify_intent(parsed["message"], parsed["paths"])
             pending_intent = None
             agent = choose_agent(parsed["message"], parsed["paths"], chosen_agent)
             screen.add(command, role="user")
-            screen.add(f"{intent} · {agent}")
-            screen.busy = True
-            screen.draw(settings)
+            screen.add(f"{intent} · {agent}"+(' · offline' if not settings.ready else ''))
+            job = history.begin(intent) if history else None
 
-            def write(text: str, _screen=screen, _settings=settings) -> None:
-                _screen.busy = False
-                _screen.add(text)
-                _screen.draw(_settings)
-
-            try:
-                code = _run_chat(parsed, settings, messages, write, intent, agent)
-            except (OSError, ValueError) as exc:
-                write(f"gpview: {exc}")
-                code = 1
-            if code and intent != "fix":
-                screen.add("fix · " + agent)
-                screen.busy = True
+            def on_start(name, arguments):
+                screen.activity = name
                 screen.draw(settings)
-                try:
-                    _run_chat(parsed, settings, messages, write, "fix", agent)
-                except (OSError, ValueError) as exc:
-                    write(f"gpview: {exc}")
-            screen.busy = False
-            screen.draw(settings)
+
+            status = 'failed'
+            try:
+                with screen.working(settings, 'Thinking' if settings.ready else 'Preparing analysis'):
+                    if settings.ready:
+                        code = _run_chat(parsed, settings, messages, say, intent, agent,
+                                         on_start=on_start, on_result=job.tool if job else None)
+                    else:
+                        code = _run_offline(parsed, say, intent, on_start=on_start, on_result=job.tool if job else None)
+                status = 'failed' if code else 'completed'
+                last_failed = command if code else None
+                if code:
+                    say('Request failed. Use /fix to retry it after correcting the input or options.')
+            except KeyboardInterrupt:
+                status = 'cancelled'
+                last_failed = command
+                say('Cancelled. Ready for the next request.')
+            except (OSError, ValueError, KeyError) as exc:
+                last_failed = command
+                say(f'gpview: {exc}')
+            finally:
+                if job:
+                    try:
+                        job.finish(status)
+                        say(f"Job {job.record['id']} · {status}. /results shows its output files.")
+                    except OSError as exc:
+                        say(f'Could not save job history: {exc}')
+
 
 
 def _add_key(args: list[str]) -> int:
@@ -636,6 +683,9 @@ def _add_key(args: list[str]) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
+    if args == ['--version']:
+        print(f'gpview-agent {__version__}')
+        return 0
     if args and args[0] == "--add-key":
         return _add_key(args)
     if args and args[0] == "gateway":

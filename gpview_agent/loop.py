@@ -311,6 +311,8 @@ def run_request(message: str, paths: list[str], options: dict | None = None, on_
     specialist, skill_name = route(message, paths)
     if options.get("skill"):
         skill_name = options["skill"]
+    elif options.get('atoms'):
+        specialist, skill_name = 'structure', 'geometry-measurement'
     skills = load_skills()
     skill = skills.get(skill_name)
     if skill is None:
