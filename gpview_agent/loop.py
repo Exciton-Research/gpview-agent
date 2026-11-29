@@ -61,7 +61,11 @@ def plan(message: str, paths: list[str], options: dict) -> list[tuple[str, dict]
     first = paths[0]
     second = paths[1] if len(paths) > 1 else options.get("other")
     output = options.get("output")
-    if skill == "animate-xyz":
+    if skill == 'geometry-measurement':
+        if not options.get('atoms'):
+            raise ValueError('Measurements need ordered one-based atom indices: --atoms 2,1,3')
+        calls.append(('measure_structure', {'path': first, 'atoms': options['atoms'], 'frame': options.get('frame', 1)}))
+    elif skill == "animate-xyz":
         arguments = {"path": first}
         if options.get("atom1") and options.get("atom2"):
             arguments["atom1"] = options["atom1"]
@@ -211,6 +215,12 @@ def plan(message: str, paths: list[str], options: dict) -> list[tuple[str, dict]
             job = "hole-particle"
         elif "density" in text:
             job = _spin_job("density", text) or "density"
+        if options.get('job'):
+            job = options['job']
+        elif job == 'density' and Path(first).suffix.lower() in ('.fchk', '.fch'):
+            from gpview.fchk_wfx import read_fchk
+            if 'beta mo coefficients' in read_fchk(first)['arrays']:
+                job = 'density-total'
         calls.append(
             (
                 "wfx_to_cube",
@@ -221,6 +231,8 @@ def plan(message: str, paths: list[str], options: dict) -> list[tuple[str, dict]
                     "quality": options.get("quality", 2),
                     "orbital": options.get("orbital", 1),
                     "method": "CI" if " ci " in f" {text} " else "SCF",
+                    "engine": options.get('engine', 'numpy'),
+                    "batch_size": options.get('batch_size', 1024),
                 },
             )
         )
@@ -294,7 +306,7 @@ def plan(message: str, paths: list[str], options: dict) -> list[tuple[str, dict]
     return calls
 
 
-def run_request(message: str, paths: list[str], options: dict | None = None) -> dict:
+def run_request(message: str, paths: list[str], options: dict | None = None, on_start=None, on_tool=None) -> dict:
     options = dict(options or {})
     specialist, skill_name = route(message, paths)
     if options.get("skill"):
@@ -304,7 +316,16 @@ def run_request(message: str, paths: list[str], options: dict | None = None) -> 
     if skill is None:
         raise ValueError(f"missing skill {skill_name}")
     calls = plan(message, paths, {**options, "skill": skill_name})
-    results = [{"tool": name, "result": registry.call(name, arguments)} for name, arguments in calls]
+    results = []
+    for name, arguments in calls:
+        if on_start:
+            on_start(name, arguments)
+        result = registry.call(name, arguments)
+        results.append({'tool': name, 'result': result})
+        if on_tool:
+            on_tool(name, result)
+        if not result.get('ok'):
+            break
     return {
         "specialist": specialist,
         "specialist_title": SPECIALISTS[specialist]["title"],

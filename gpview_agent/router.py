@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import re
 
 from gpview_agent.tools.structure import classify
 
@@ -10,7 +11,7 @@ SPECIALISTS = {
     "structure": {
         "title": "Structure agent",
         "purpose": "Read coordinates and open a browser page with 2D and 3D molecule views.",
-        "skills": ["gaussian-job", "display-structure", "molecule-view", "molecule-examples"],
+        "skills": ["gaussian-job", "display-structure", "molecule-view", "molecule-examples", "geometry-measurement"],
     },
     "animation": {
         "title": "Animation agent",
@@ -87,6 +88,10 @@ def route(message: str, paths: list[str]) -> tuple[str, str]:
     for raw in paths:
         path = Path(raw)
         kinds.append(classify(path) if path.exists() else path.suffix.lower())
+    if paths and re.search(r'\b(distance|bond length|angle|dihedral|measure|measurement|measurements)\b', text):
+        return 'structure', 'geometry-measurement'
+    if any(kind == 'gaussian-fchk' for kind in kinds) and any(word in text for word in ('cube', 'grid')):
+        return 'wavefunction', 'wfx-grids'
     structure = any(kind in {"xyz", "gaussian-input", "gaussian-log", "pdb", "gaussian-fchk"} for kind in kinds)
     if structure and any(word in text for word in ("visualiz", "2d", "3d", "molecule", "ball-and-stick", "ball and stick")) and not any(
         word in text for word in ("orbital", "cube", "density", "isosurface")

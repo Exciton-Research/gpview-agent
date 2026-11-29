@@ -72,6 +72,8 @@ options:
   --section LABEL          one fchk section
   --record N --nbasis N    one rwfdump record
   --nstates N --quality N --orbital N
+  --job NAME --engine numpy|scalar --batch-size N
+  --atoms 2,1,3 --frame N  ordered geometry measurements, one-based
   --skill NAME             force one skill
   --model NAME             model for this conversation
   --provider gpt|claude    which API to call
@@ -109,8 +111,9 @@ VALUE_FLAGS = {
     "--model",
     "--provider",
     "--file",
+    "--atoms", "--frame", "--job", "--engine", "--batch-size",
 }
-INT_FLAGS = {"--atom1", "--atom2", "--record", "--nbasis", "--nstates", "--quality", "--orbital"}
+INT_FLAGS = {"--atom1", "--atom2", "--record", "--nbasis", "--nstates", "--quality", "--orbital", "--frame", "--batch-size"}
 FLOAT_FLAGS = {"--factor", "--sigma"}
 _TOOL_SKIP = {"ok", "atoms", "examples", "note", "colors", "bonds"}
 
@@ -292,6 +295,8 @@ def parse_request(line: str) -> dict:
         options["blocks"] = [int(part) for part in blocks.split(",") if part]
     if isinstance(options.get("atomic_numbers"), str):
         options["atomic_numbers"] = [int(part) for part in options["atomic_numbers"].split(",") if part]
+    if isinstance(options.get('atoms'), str):
+        options['atoms'] = [int(part) for part in options['atoms'].split(',')]
     return {"message": message, "paths": paths, "options": options}
 
 
@@ -335,6 +340,9 @@ def execute(parsed: dict) -> int:
         "mode": options.get("mode"),
         "atomic_numbers": options.get("atomic_numbers"),
         "heavy": options.get("heavy", False),
+        'atoms': options.get('atoms'), 'frame': options.get('frame', 1),
+        'job': options.get('job'), 'engine': options.get('engine', 'numpy'),
+        'batch_size': options.get('batch_size', 1024),
     }
     settings = load_settings(options.get("model"), options.get("provider"))
     if settings.ready:

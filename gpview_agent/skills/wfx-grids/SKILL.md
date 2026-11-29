@@ -1,6 +1,6 @@
 ---
 name: wfx-grids
-description: Read a wfx header and state which GPView cube jobs that file can feed. Use for wfx orbitals, SCF density, hole and particle density, attachment and detachment, gradient, or Laplacian.
+description: Create a requested orbital or density cube from FCHK or WFX through the shared GPView desktop pipeline.
 version: 1.0.0
 metadata:
   hermes:
@@ -14,7 +14,7 @@ Load this skill for a wfx file or a request to build an orbital, density, hole, 
 
 ## Steps
 
-1. Call wfx_to_cube. Jobs include orbital, density, gradient-norm, laplacian, hole-particle, transition, attachment, and detachment, plus alpha, beta, total, and spin suffixes.
+1. Call wfx_to_cube for FCHK or WFX. FCHK conversion is automatic, preserving alpha/beta coefficients. For an unrestricted total density choose density-total. Jobs include orbital, density, gradient-norm, laplacian, hole-particle, transition, attachment and detachment, plus spin suffixes.
 2. Report nuclei, electrons, charge, multiplicity, occupied orbitals, primitives, and the primitive type numbers that are present.
 3. Name the GPView job the user asked for. The manual jobs are molecular orbitals, total SCF density, natural transition orbitals, hole and particle and transition densities, natural orbitals and natural difference orbitals from total CI density or total rho CI density, detachment and attachment densities, gradient norm, and Laplacian.
 4. Write the cube for orbital, density, gradient-norm, laplacian, hole-particle, transition, attachment, and detachment. Alpha, beta, total, and spin variants use a job suffix such as hole-full-beta or attachment-alpha.
@@ -25,7 +25,7 @@ Load this skill for a wfx file or a request to build an orbital, density, hole, 
 
 - Primitive type numbers follow the wfx convention. Do not renumber them.
 - Closed shell and unrestricted only. Restricted open shell is unavailable.
-- The manual says to check a finished cube in another viewer because of an unsolved GPView display bug.
+- NumPy batching is the default. The scalar engine is an independent execution path for numerical comparisons.
 
 ## Verification
 

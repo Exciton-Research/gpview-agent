@@ -179,14 +179,31 @@ def fchk_mulliken(arguments: dict) -> dict:
 
 
 def wfx_to_cube(arguments: dict) -> dict:
-    return wfx_cube(
-        arguments["path"],
-        arguments["output"],
-        arguments["job"],
-        int(arguments.get("quality", 2)),
-        int(arguments.get("orbital", 1)),
-        arguments.get("method", "SCF"),
-    )
+    """Use the same validated FCHK-to-grid pipeline as the desktop."""
+    from gpview.analysis import parser, run
+    from gpview.workbench import analysis_plan
+
+    source = Path(arguments['path'])
+    if source.suffix.lower() not in ('.fchk', '.fch', '.wfx'):
+        raise ToolError('Choose an FCHK or WFX input for a wavefunction grid')
+    quality = int(arguments.get('quality', 2))
+    engine = arguments.get('engine', 'numpy')
+    method = arguments.get('method', 'SCF')
+    batch_size = int(arguments.get('batch_size', 1024))
+    if quality not in (0, 1, 2) or engine not in ('numpy', 'scalar') or method not in ('SCF', 'CI') or batch_size < 1:
+        raise ToolError('Grid needs quality 0–2, engine numpy/scalar, method SCF/CI and a positive batch size')
+    stages = analysis_plan('grid', source, arguments['output'], {
+        'job': arguments['job'], 'quality': quality,
+        'orbital': int(arguments.get('orbital', 1)), 'method': method})
+    output = Path(arguments['output']).expanduser().resolve()
+    output.parent.mkdir(parents=True, exist_ok=True)
+    files = []
+    for stage in stages:
+        if stage[0] == 'grid':
+            stage += ['--engine', engine, '--batch-size', str(batch_size)]
+        result = run(parser().parse_args(stage))
+        files.append(str(Path(stage[stage.index('-o')+1])))
+    return ok({**result, 'files': files, 'engine': engine})
 
 
 def rwf_extract(arguments: dict) -> dict:
@@ -401,7 +418,7 @@ def _register() -> None:
     registry.register(
         "wfx_to_cube",
         "wavefunction",
-        "Evaluate a WFX grid using GPView: orbital, density, gradient-norm, laplacian, hole-particle, transition, hole-full, particle-full, transition-full, attachment, detachment and spin variants. SCF is the default; CI includes fractional occupations.",
+        "Create a cube from FCHK or WFX using the shared desktop pipeline. FCHK is converted automatically, preserving unrestricted alpha/beta coefficients. Use density-total for a UHF total density. NumPy batching is the default; scalar is the reference engine.",
         {
             "type": "object",
             "properties": {
@@ -411,6 +428,8 @@ def _register() -> None:
                 "quality": {"type": "integer", "enum": [0, 1, 2]},
                 "orbital": {"type": "integer", "minimum": 1},
                 "method": {"type": "string", "enum": ["SCF", "CI"]},
+                "engine": {"type": "string", "enum": ["numpy", "scalar"]},
+                "batch_size": {"type": "integer", "minimum": 1},
             },
             "required": ["path", "output", "job"],
         },

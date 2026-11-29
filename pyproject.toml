@@ -4,11 +4,11 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "gpview-agent"
-version = "1.3.1"
-description = "Terminal agent for the analyses in GPView 1.2."
+version = "1.4.0"
+description = "Terminal agent for shared GPView wavefunction analysis and visualization."
 readme = "README.md"
 requires-python = ">=3.10"
-dependencies = ["gpview>=0.2.1,<0.3"]
+dependencies = ["gpview>=0.2.4,<0.3"]
 authors = [{name = "GPView"}]
 
 [project.scripts]
@@ -16,6 +16,7 @@ gpview = "gpview_agent.__main__:main"
 
 [tool.setuptools.packages.find]
 include = ["gpview_agent*"]
+namespaces = false
 
 [tool.setuptools.package-data]
 gpview_agent = ["skills/*/SKILL.md", "agents/*.md", "tools/*.html", "examples/*.xyz"]

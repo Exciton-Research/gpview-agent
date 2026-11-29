@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import re
 from pathlib import Path
 
 from gpview_agent.registry import ToolError, ok, registry
@@ -89,6 +90,7 @@ def _xyz_frames(text: str) -> list[list[tuple[str, float, float, float]]]:
 
 
 def _gjf_atoms(text: str) -> list[tuple[str, float, float, float]]:
+    from gpview.constants import BOHR_TO_ANGSTROM
     lines = text.splitlines()
     start = None
     for index, line in enumerate(lines):
@@ -104,13 +106,18 @@ def _gjf_atoms(text: str) -> list[tuple[str, float, float, float]]:
     if start is None:
         raise ToolError("gaussian input has no charge and multiplicity line")
     atoms = []
+    scale = BOHR_TO_ANGSTROM if re.search(r'\bunits\s*=\s*(?:au|bohr)\b', text, re.I) else 1.0
     for line in lines[start:]:
         if not line.strip():
             break
         parts = line.split()
         if len(parts) < 4:
             break
-        atoms.append((parts[0], float(parts[1]), float(parts[2]), float(parts[3])))
+        coordinates = parts[2:5] if len(parts) == 5 and parts[1] in ('0','-1') else parts[1:4]
+        values = [float(v.replace('D','E').replace('d','e'))*scale for v in coordinates]
+        if not all(math.isfinite(v) for v in values):
+            raise ToolError('Gaussian Cartesian coordinates must be finite')
+        atoms.append((parts[0], *values))
     if not atoms:
         raise ToolError("gaussian input has no coordinates")
     return atoms
@@ -198,6 +205,8 @@ def trajectory_report(arguments: dict) -> dict:
     counts = {len(frame) for frame in frames}
     if len(counts) != 1:
         raise ToolError("xyz frames have different atom counts")
+    if any([a[0].upper() for a in frame] != [a[0].upper() for a in frames[0]] for frame in frames[1:]):
+        raise ToolError('xyz frames have different atom identities or ordering')
     report = {
         "path": str(path),
         "frames": len(frames),
@@ -229,7 +238,63 @@ def trajectory_report(arguments: dict) -> dict:
     return ok(report)
 
 
+def measure_structure(arguments: dict) -> dict:
+    """Measure ordered atoms with the same NumPy kernel used by the Qt inspector."""
+    from gpview.measurements import measure
+    from gpview.constants import BOHR_TO_ANGSTROM
+    from gpview_agent.tools.molecule import load_atoms, _symbol
+    from gpview_agent.cubeio import read_cube
+    import re
+
+    path = Path(arguments['path'])
+    indices = arguments.get('atoms')
+    if (not isinstance(indices, list) or not 1 <= len(indices) <= 4 or
+            any(type(i) is not int or i < 1 for i in indices) or len(set(indices)) != len(indices)):
+        raise ToolError('Select one to four distinct one-based atom indices in measurement order')
+    number = arguments.get('frame', 1)
+    if type(number) is not int or number < 1:
+        raise ToolError('Frame index must be a positive one-based integer')
+    kind = classify(path)
+    if kind == 'xyz':
+        frames = _xyz_frames(path.read_text(errors='replace'))
+        if number > len(frames):
+            raise ToolError(f'Frame must be between 1 and {len(frames)}')
+        atoms = [(_symbol(a[0]), *a[1:]) for a in frames[number-1]]
+    elif number != 1:
+        raise ToolError('Frame selection is supported for XYZ trajectories')
+    elif kind == 'cube':
+        cube = read_cube(path)
+        scale = BOHR_TO_ANGSTROM if cube.units == 'bohr' else 1.0
+        atoms = [(BY_NUMBER[int(a[0])], *(float(v)*scale for v in a[2:])) for a in cube.atoms]
+    elif kind == 'gaussian-wfx':
+        text = path.read_text()
+        def values(tag):
+            match = re.search(rf'<{tag}>\s*(.*?)\s*</{tag}>', text, re.S | re.I)
+            if not match:
+                raise ToolError(f'Missing WFX section: {tag}')
+            return match[1].replace('D','E').replace('d','e').split()
+        numbers = [int(v) for v in values('Atomic Numbers')]
+        coordinates = [float(v)*BOHR_TO_ANGSTROM for v in values('Nuclear Cartesian Coordinates')]
+        if len(coordinates) != len(numbers)*3:
+            raise ToolError('WFX coordinate and atom counts differ')
+        atoms = [(BY_NUMBER[z], *coordinates[3*i:3*i+3]) for i,z in enumerate(numbers)]
+    else:
+        atoms = load_atoms(path)
+    if max(indices) > len(atoms):
+        raise ToolError(f'Atom index is outside the structure (1–{len(atoms)})')
+    selected = [atoms[i-1] for i in indices]
+    return ok({'path': str(path), 'frame': number, 'indices': indices,
+               'labels': [f'{a[0]}{i}' for i,a in zip(indices, selected)],
+               'measurements': measure([a[1:] for a in selected]),
+               'units': {'distance': 'angstrom', 'angle': 'degree', 'dihedral': 'degree'}})
+
+
 def _register() -> None:
+    registry.register('measure_structure', 'structure',
+        'Measure ordered atoms in XYZ, FCHK, WFX, cube, PDB, Gaussian input or log geometry. One-based indices; distance in angstrom, angle and signed dihedral in degrees. Uses the desktop measurement kernel.',
+        {'type': 'object', 'properties': {'path': {'type': 'string'},
+            'atoms': {'type': 'array', 'items': {'type': 'integer', 'minimum': 1}, 'minItems': 1, 'maxItems': 4},
+            'frame': {'type': 'integer', 'minimum': 1}}, 'required': ['path','atoms']}, measure_structure)
     registry.register(
         "classify_file",
         "orchestrator",
