@@ -156,7 +156,8 @@ class KeyReader:
         if os.name != 'nt':
             import termios, tty
             self.old = termios.tcgetattr(self.fd)
-            tty.setraw(self.fd)
+            # Preserve keys already queued while the previous result was being painted.
+            tty.setraw(self.fd, when=termios.TCSANOW)
         return self
 
     def __exit__(self, *_):

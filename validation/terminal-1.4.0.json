@@ -1,0 +1,13 @@
+{
+  "status": "passed",
+  "terminal": "Linux POSIX PTY, 80x24",
+  "checks": [
+    "offline measurement",
+    "invalid option recovery",
+    "plan without output",
+    "browser HTML output",
+    "persistent job index",
+    "cursor editing and clean exit"
+  ],
+  "jobs": 3
+}
