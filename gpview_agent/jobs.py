@@ -15,7 +15,7 @@ class JobHistory:
 
     def records(self):
         try:
-            records = json.loads(self.path.read_text())
+            records = json.loads(self.path.read_text(encoding='utf-8'))
         except (OSError, ValueError):
             return []
         return [r for r in records if isinstance(r, dict) and 'id' in r][-100:] if isinstance(records, list) else []

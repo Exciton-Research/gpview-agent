@@ -1,1 +1,4 @@
-include .github/workflows/integration.yml
+include README.md
+recursive-include tests *.py
+recursive-include validation *.py *.json *.md
+recursive-include packaging *.py *.md

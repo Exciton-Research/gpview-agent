@@ -2,5 +2,11 @@ __pycache__/
 *.py[cod]
 .venv/
 *.egg-info/
-dist/
+dist/*
+!dist/README.md
+!dist/packages/
+dist/packages/*
+!dist/packages/*.whl
+!dist/packages/*.tar.gz
+!dist/packages/SHA256SUMS
 build/

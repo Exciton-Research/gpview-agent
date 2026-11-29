@@ -1,0 +1,24 @@
+{
+  "agent": "1.4.0",
+  "gpview": "0.2.4",
+  "linux": {
+    "status": "passed",
+    "python": "3.14.4",
+    "installed_wheel_tests": 63,
+    "isolated_mode": true,
+    "outside_checkout": true,
+    "qt_vtk_matplotlib_installed": false,
+    "terminal_smoke": "terminal-1.4.0.json"
+  },
+  "windows_under_wine": {
+    "status": "passed",
+    "architecture": "x86_64",
+    "python": "3.14",
+    "scientific_editor_session_tests": 32,
+    "cli_checks": ["version", "help", "geometry measurement", "HTML output", "failed input exit status"],
+    "native_console_tested": false
+  },
+  "macos": {"status": "not tested"},
+  "live_model_requests": false,
+  "external_messages_sent": false
+}

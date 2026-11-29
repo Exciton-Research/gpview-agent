@@ -1,0 +1,96 @@
+{
+  "python": "3.14.4",
+  "platform": "Linux-7.0.0-42-generic-x86_64-with-glibc2.43",
+  "gpview": "0.2.4",
+  "agent": "1.4.0",
+  "numpy": "2.5.5",
+  "scipy": "1.18.1",
+  "iterations": 5,
+  "quality": 0,
+  "engine": "numpy",
+  "scope": "Warm FCHK-to-density cube, including conversion and disk writes; no API, GUI or C++ timing.",
+  "cases": [
+    {
+      "molecule": "h2",
+      "job": "density",
+      "byte_identical": true,
+      "sha256": "88d42d12e732c073191bdaea5384e6eceded41e9135c407303047ea0cdedea20",
+      "median_seconds": {
+        "agent": 0.02882130502257496,
+        "desktop": 0.02853049198165536
+      },
+      "samples_seconds": {
+        "agent": [
+          0.028766946052201092,
+          0.029127896996214986,
+          0.02882130502257496,
+          0.02877691702451557,
+          0.029096677084453404
+        ],
+        "desktop": [
+          0.028991859988309443,
+          0.028592828894034028,
+          0.02853049198165536,
+          0.02826591907069087,
+          0.028350280015729368
+        ]
+      },
+      "agent_over_desktop": 1.0101930608524587
+    },
+    {
+      "molecule": "water",
+      "job": "density",
+      "byte_identical": true,
+      "sha256": "8de5166fa2b128ac94da15d10d6f3a0a2713191e906d9546836f4538c2988bdc",
+      "median_seconds": {
+        "agent": 0.046328062075190246,
+        "desktop": 0.045734909013845026
+      },
+      "samples_seconds": {
+        "agent": [
+          0.0464080210076645,
+          0.046328062075190246,
+          0.046082209912128747,
+          0.05066985299345106,
+          0.04615085991099477
+        ],
+        "desktop": [
+          0.045734909013845026,
+          0.04607831803150475,
+          0.045514050987549126,
+          0.04536243400070816,
+          0.04581682896241546
+        ]
+      },
+      "agent_over_desktop": 1.0129693722833395
+    },
+    {
+      "molecule": "oh",
+      "job": "density-total",
+      "byte_identical": true,
+      "sha256": "d0e976ac46161e1399b0b351378fc802e43eeffc26946e3edded619db04a05ce",
+      "median_seconds": {
+        "agent": 0.050328267039731145,
+        "desktop": 0.05045482004061341
+      },
+      "samples_seconds": {
+        "agent": [
+          0.050328267039731145,
+          0.04958265903405845,
+          0.049462281982414424,
+          0.05193970201071352,
+          0.05036106798797846
+        ],
+        "desktop": [
+          0.051424101926386356,
+          0.04927521606441587,
+          0.05043380195274949,
+          0.05136010504793376,
+          0.05045482004061341
+        ]
+      },
+      "agent_over_desktop": 0.9974917559753379
+    }
+  ],
+  "status": "passed"
+}

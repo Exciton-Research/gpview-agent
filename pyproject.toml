@@ -14,6 +14,9 @@ authors = [{name = "GPView"}]
 [project.scripts]
 gpview = "gpview_agent.__main__:main"
 
+[tool.setuptools]
+include-package-data = false
+
 [tool.setuptools.packages.find]
 include = ["gpview_agent*"]
 namespaces = false
